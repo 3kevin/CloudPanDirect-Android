@@ -1,0 +1,37 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download hev-socks5-tunnel AAR
+        run: |
+          mkdir -p app/libs
+          curl -sL -o app/libs/hev-socks5-tunnel.aar \
+            https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar
+          ls -la app/libs/
+
+      - name: Build debug APK
+        run: |
+          gradle --no-daemon -p . assembleDebug || \
+          (gradle wrapper --gradle-version 8.7 && ./gradlew --no-daemon -p . assembleDebug)
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudPanDirect-Android-apk
+          path: app/build/outputs/apk/debug/*.apk
