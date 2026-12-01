@@ -1,6 +1,7 @@
 package com.cpi.direct
 
 import android.app.Activity
+import android.net.VpnService
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
