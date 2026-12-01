@@ -160,7 +160,7 @@ object FreeProxy {
             }
             gatewayBytes++
             if (uri != null) {
-                val sb = StringBuilder("$uri2method(uri) $uri $ver\r\n")
+                val sb = StringBuilder("${uri2method(uri)} $uri $ver\r\n")
                 for (l in headers) {
                     if (l.lowercase().startsWith("host:")) continue
                     sb.append(l).append("\r\n")
@@ -185,7 +185,7 @@ object FreeProxy {
         val up = try { Socket(host, port) } catch (_: Exception) { return }
         try {
             if (uri != null) {
-                val sb = StringBuilder("$uri2method(uri) $uri $ver\r\n")
+                val sb = StringBuilder("${uri2method(uri)} $uri $ver\r\n")
                 for (l in headers) sb.append(l).append("\r\n")
                 sb.append("\r\n")
                 up.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1) + rest)
