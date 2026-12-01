@@ -75,8 +75,12 @@ class TunnelVpnService : VpnService() {
         }
         val b = if (android.os.Build.VERSION.SDK_INT >= 26)
             Notification.Builder(this, chId) else Notification.Builder(this)
-        b.setContentTitle("联通直连").setContentText("免流隧道运行中").setSmallIcon(android.R.drawable.ic_dialog_info)
-        startForeground(1, b.build())
+        b.setContentTitle("联通直连").setContentText("免流隧道运行中").setSmallIcon(android.R.drawable.stat_sys_vpn_ic)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, b.build(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(1, b.build())
+        }
     }
 
     private fun stopAll() {
