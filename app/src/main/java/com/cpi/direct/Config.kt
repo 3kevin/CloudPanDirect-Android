@@ -29,47 +29,23 @@ data class FreeConfig(
         fun pan() = FreeConfig(
             name = "联通云盘直连", kind = "pan", pathHost = "hydownload.pan.wo.cn",
             matchHosts = listOf("hydownload.pan.wo.cn", "h5.pan.wo.cn", "pan.wo.cn"),
-            gateways = GATEWAYS
+            httpGateway = "153.3.236.22", httpPort = 443, auth = "683556433",
+            gateways = GATEWAYS, dns = "119.29.29.29", rawJSON = ""
         )
 
         fun fraud(suffix: String = "dm.wo.com.cn") = FreeConfig(
             name = "联通反诈直连", kind = "fraud", pathHost = suffix,
             matchHosts = listOf(suffix.substringBefore(':')),
-            gateways = GATEWAYS
+            httpGateway = "153.3.236.22", httpPort = 443, auth = "683556433",
+            gateways = GATEWAYS, dns = "119.29.29.29", rawJSON = ""
         )
 
         fun defaultJSON(kind: String): String =
             if (kind == "fraud") FRAUD_JSON else PAN_JSON
 
-        const val PAN_JSON = """{
-    "name": "联通云盘直连",
-    "core": {
-        "dns": { "server": "119.29.29.29" },
-        "http": {
-            "ip": "", "port": 443, "del": "Host,X-Online-Host,X-T5-Auth",
-            "first": "[M] http://[H][U] [V]\r\nHost: 153.3.236.22\r\nX-T5-Auth: 683556433\r\n"
-        },
-        "https": {
-            "ip": "220.181.7.1", "port": 443, "forward": false, "del": "Host,X-Online-Host",
-            "first": "[M] [H]@hydownload.pan.wo.cn [V]\r\n"
-        }
-    }
-}"""
+        const val PAN_JSON = "{\n    \"name\": \"联通云盘直连\",\n    \"core\": {\n        \"dns\": { \"server\": \"119.29.29.29\" },\n        \"http\": { \"ip\": \"\", \"port\": 443, \"del\": \"Host,X-Online-Host,X-T5-Auth\", \"first\": \"[M] http://[H][U] [V]\\r\\nHost: 153.3.236.22\\r\\nX-T5-Auth: 683556433\\r\\n\" },\n        \"https\": { \"ip\": \"220.181.7.1\", \"port\": 443, \"forward\": false, \"del\": \"Host,X-Online-Host\", \"first\": \"[M] [H]@hydownload.pan.wo.cn [V]\\r\\n\" }\n    }\n}"
 
-        const val FRAUD_JSON = """{
-    "name": "联通反诈直连",
-    "core": {
-        "dns": { "server": "119.29.29.29" },
-        "http": {
-            "ip": "", "port": 443, "del": "Host,X-Online-Host,X-T5-Auth",
-            "first": "[M] http://[H][U] [V]\r\nHost: 153.3.236.22\r\nX-T5-Auth: 683556433\r\n"
-        },
-        "https": {
-            "ip": "", "port": 443, "forward": false, "del": "Host,X-Online-Host",
-            "first": "[M] [H]@dm.wo.com.cn:18080 [V]\r\n"
-        }
-    }
-}"""
+        const val FRAUD_JSON = "{\n    \"name\": \"联通反诈直连\",\n    \"core\": {\n        \"dns\": { \"server\": \"119.29.29.29\" },\n        \"http\": { \"ip\": \"\", \"port\": 443, \"del\": \"Host,X-Online-Host,X-T5-Auth\", \"first\": \"[M] http://[H][U] [V]\\r\\nHost: 153.3.236.22\\r\\nX-T5-Auth: 683556433\\r\\n\" },\n        \"https\": { \"ip\": \"\", \"port\": 443, \"forward\": false, \"del\": \"Host,X-Online-Host\", \"first\": \"[M] [H]@dm.wo.com.cn:18080 [V]\\r\\n\" }\n    }\n}"
 
         fun fromJSON(kind: String, jsonText: String): FreeConfig {
             val root = JSONObject(jsonText)
@@ -80,7 +56,7 @@ data class FreeConfig(
             val suffix = Regex("@([A-Za-z0-9.:\\-]+)").find(first)?.groupValues?.get(1)
                 ?: if (kind == "fraud") "dm.wo.com.cn" else "hydownload.pan.wo.cn"
             val matchHosts = mutableListOf(suffix.substringBefore(':'))
-            val auth = Regex("X-T5-Auth: ([0-9]+)").find(http.optString("first"))?.groupValues?.get(1) ?: "683556433"
+            val auth = Regex("X-T5-Auth: ([0-9]+)").find(first)?.groupValues?.get(1) ?: "683556433"
             return FreeConfig(
                 name = root.optString("name", if (kind == "fraud") "联通反诈直连" else "联通云盘直连"),
                 kind = kind, pathHost = suffix, matchHosts = matchHosts,
