@@ -9,12 +9,6 @@ import android.os.ParcelFileDescriptor
 import java.io.File
 import org.json.JSONObject
 
-/**
- * VpnService：tun → hev-socks5-tunnel → 本机 SOCKS5(7079) → 免流核心。
- * 关键：hev-socks5-tunnel 进程的所有出站 socket 必须调用 protect()。
- * FreeProxy 的代理 listener 只在 127.0.0.1 上（loopback 不经过 tun，无需 protect）。
- * 但 FreeProxy 自己连网关/真实目标的出站 socket 必须 protect。
- */
 class TunnelVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
@@ -46,16 +40,40 @@ class TunnelVpnService : VpnService() {
         FreeProxy.clearLog()
         FreeProxy.log("I", "隧道启动：${FreeProxy.config.name} · 后缀 @${FreeProxy.config.pathHost}")
 
-        // 注入 protect 函数 —— 所有出站 TCP socket 必须调用
         FreeProxy.protectSocket = { socket ->
-            try { protect(socket) } catch (_: Exception) {}
+            val ok = try { protect(socket) } catch (e: Exception) { false }
+            FreeProxy.log("D", "protect socket: $ok")
+            ok
         }
-        // UDP 也需要 protect
         FreeProxy.protectDatagramSocket = { dg ->
-            try { protect(dg) } catch (_: Exception) {}
+            val ok = try { protect(dg) } catch (e: Exception) { false }
+            FreeProxy.log("D", "protect datagram: $ok")
+            ok
         }
 
         startTunnel(lan)
+
+        // 自检：VPN 建立后，测试 protect() 是否真的能让 socket 绕过 tun
+        thread {
+            try { Thread.sleep(2000) } catch (_: InterruptedException) {}
+            try {
+                val testSocket = java.net.Socket()
+                val protected = protect(testSocket)
+                FreeProxy.log("I", "VPN自检：protect() 调用=${protected}")
+                testSocket.connect(java.net.InetSocketAddress("220.181.7.1", 443), 5000)
+                FreeProxy.log("I", "VPN自检：直连网关 220.181.7.1:443 成功（protect 生效）")
+                testSocket.close()
+
+                val test2 = java.net.Socket()
+                protect(test2)
+                test2.connect(java.net.InetSocketAddress("119.29.29.29", 53), 5000)
+                FreeProxy.log("I", "VPN自检：直连 DNS 119.29.29.29:53 成功")
+                test2.close()
+            } catch (e: Exception) {
+                FreeProxy.log("E", "VPN自检失败：${e.message} —— protect() 可能没有生效")
+            }
+        }
+
         return START_STICKY
     }
 
@@ -68,9 +86,13 @@ class TunnelVpnService : VpnService() {
             .setMtu(8500)
             .addAddress("198.18.0.1", 32)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer(FreeProxy.config.dns)
-            .establish() ?: run { stopSelf(); return }
+            .addDnsServer("119.29.29.29")
+            .establish() ?: run {
+            FreeProxy.log("E", "establish() 返回 null —— VPN 接口建立失败")
+            stopSelf(); return
+        }
         tun = pfd
+        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd}")
 
         val cfg = File(cacheDir, "hev.yaml")
         cfg.writeText(
@@ -84,13 +106,15 @@ class TunnelVpnService : VpnService() {
               port: ${FreeProxy.SOCKS5_PORT}
               udp: 'udp'
             log:
-              level: warn
+              level: debug
             """.trimIndent()
         )
-        // 关键：hev-socks5-tunnel 打开的 SOCKS5 连接（到 127.0.0.1:7079）不需要 protect（loopback），
-        // 但如果 hev 自己需要出网（比如 SOCKS5 UDP），那些 socket 也要 protect。
-        // 这里通过 VpnService 的 protect 是对 socket fd 的操作。
-        hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, pfd.fd)
+        try {
+            hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, pfd.fd)
+            FreeProxy.log("I", "hev-socks5-tunnel 已启动")
+        } catch (e: Exception) {
+            FreeProxy.log("E", "hev-socks5-tunnel 启动失败：${e.message}")
+        }
         startForeground()
     }
 
