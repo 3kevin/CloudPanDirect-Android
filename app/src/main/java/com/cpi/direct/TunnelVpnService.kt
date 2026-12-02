@@ -8,6 +8,7 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import java.io.File
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class TunnelVpnService : VpnService() {
 
