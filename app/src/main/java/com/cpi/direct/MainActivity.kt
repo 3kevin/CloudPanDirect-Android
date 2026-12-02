@@ -20,8 +20,8 @@ class MainActivity : Activity() {
 
     private lateinit var page: LinearLayout
     private lateinit var statusLabel: TextView
-    private lateinit var panRow: LinearLayout
-    private lateinit var fraudRow: LinearLayout
+    private lateinit var panDot: TextView
+    private lateinit var fraudDot: TextView
     private lateinit var panSwitch: Switch
     private lateinit var fraudSwitch: Switch
     private lateinit var trafficText: TextView
@@ -30,186 +30,183 @@ class MainActivity : Activity() {
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
-    private var pendingSuffix: String? = null
     private var lastGw = 0L
     private var lastDir = 0L
     private var lastAt = 0L
+    private var lastLog = ""
 
     private fun prefs() = getSharedPreferences("cfg", MODE_PRIVATE)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun newCard(): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.setBackgroundResource(R.drawable.card_bg)
+        c.setPadding(dp(14), dp(10), dp(14), dp(10))
+        return c
+    }
+
+    private fun addCard(c: LinearLayout) {
+        page.addView(c)
+        val sp = View(this); sp.setPadding(0, dp(6), 0, 0); page.addView(sp)
+    }
+
+    private fun sectionLabel(t: String): TextView {
+        val v = TextView(this)
+        v.text = t; v.textSize = 13f; v.setTextColor(Color.GRAY)
+        v.setPadding(0, dp(4), 0, dp(6))
+        return v
+    }
+
+    private fun bodyText(t: String): TextView {
+        val v = TextView(this)
+        v.text = t; v.textSize = 12f; v.setTextColor(Color.parseColor("#555555"))
+        return v
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setBackgroundDrawableResource(android.R.color.transparent)
-
         val scroll = ScrollView(this)
-        page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
-        }
+        scroll.setBackgroundColor(Color.parseColor("#F2F2F7"))
+        page = LinearLayout(this)
+        page.orientation = LinearLayout.VERTICAL
+        page.setPadding(dp(16), dp(16), dp(16), dp(24))
         scroll.addView(page)
         setContentView(scroll)
-        scroll.setBackgroundColor(Color.parseColor("#F2F2F7"))
 
         // 标题
-        page.addView(title("联通直连", 20f, Gravity.CENTER, Color.BLACK))
-
-        // 全局代理日志提示（与 iOS 一致的折叠入口占位）
-        statusLabel = card("全局代理日志（最近 15 条）")
-        addCard(statusLabel)
+        val title = TextView(this)
+        title.text = "联通直连"; title.textSize = 20f; title.gravity = Gravity.CENTER
+        title.setPadding(0, dp(8), 0, dp(12))
+        title.setTextColor(Color.BLACK)
+        page.addView(title)
 
         // 状态卡
-        val statusCard = card("")
+        val statusCard = newCard()
+        statusLabel = TextView(this)
+        statusLabel.textSize = 13f
+        statusLabel.setTextColor(Color.GRAY)
+        statusLabel.text = "隧道未运行"
+        statusCard.addView(statusLabel)
         statusCard.addView(sectionLabel("状态"))
-        panRow = tunnelRow("云盘直连", "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关")
+        // 云盘直连行
+        val panRow = LinearLayout(this)
+        panRow.orientation = LinearLayout.HORIZONTAL
+        panRow.gravity = Gravity.CENTER_VERTICAL
+        panDot = TextView(this)
+        panDot.text = "●"; panDot.textSize = 12f; panDot.setTextColor(Color.parseColor("#8E8E93"))
+        panDot.setPadding(0, 0, dp(8), 0)
+        panRow.addView(panDot)
+        val panCol = LinearLayout(this); panCol.orientation = LinearLayout.VERTICAL
+        val panName = TextView(this); panName.text = "云盘直连"; panName.textSize = 16f; panName.setTextColor(Color.BLACK)
+        val panSub = TextView(this)
+        panSub.text = "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关"
+        panSub.textSize = 11f; panSub.setTextColor(Color.GRAY)
+        panCol.addView(panName); panCol.addView(panSub)
+        panRow.addView(panCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        panSwitch = Switch(this)
+        panRow.addView(panSwitch)
         statusCard.addView(panRow)
-        fraudRow = tunnelRow("反诈直连", "配置 fraud-svpn.json · 后缀 dm.wo.com.cn · 五个联通网关")
+        // 反诈直连行
+        val fraudRow = LinearLayout(this)
+        fraudRow.orientation = LinearLayout.HORIZONTAL
+        fraudRow.gravity = Gravity.CENTER_VERTICAL
+        fraudDot = TextView(this)
+        fraudDot.text = "●"; fraudDot.textSize = 12f; fraudDot.setTextColor(Color.parseColor("#8E8E93"))
+        fraudDot.setPadding(0, 0, dp(8), 0)
+        fraudRow.addView(fraudDot)
+        val fraudCol = LinearLayout(this); fraudCol.orientation = LinearLayout.VERTICAL
+        val fraudName = TextView(this); fraudName.text = "反诈直连"; fraudName.textSize = 16f; fraudName.setTextColor(Color.BLACK)
+        val fraudSub = TextView(this)
+        fraudSub.text = "配置 fraud-svpn.json · 后缀 dm.wo.com.cn · 五个联通网关"
+        fraudSub.textSize = 11f; fraudSub.setTextColor(Color.GRAY)
+        fraudCol.addView(fraudName); fraudCol.addView(fraudSub)
+        fraudRow.addView(fraudCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        fraudSwitch = Switch(this)
+        fraudRow.addView(fraudSwitch)
         statusCard.addView(fraudRow)
         addCard(statusCard)
 
         // 生效规则卡
-        val ruleCard = card("")
+        val ruleCard = newCard()
         ruleCard.addView(sectionLabel("生效规则（4 条）"))
-        ruleCard.addView(body("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关\n其余 → 直连（代理范围可切换为全部网页流量）"))
+        ruleCard.addView(bodyText("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关\n其余 → 直连（代理范围可切换为全部网页流量）"))
         addCard(ruleCard)
 
         // 配置卡
-        val cfgCard = card("")
+        val cfgCard = newCard()
         cfgCard.addView(sectionLabel("配置"))
-        cfgCard.addView(makeSwitch("热点共享（局域网设备连代理）",
+        cfgCard.addView(makeSwitch(
+            "热点共享（局域网设备连代理）",
             "开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。",
             "lanShare", false) { rebuildLan() })
-        cfgCard.addView(makeSwitch("代理范围：全部网页流量（关=仅规则域名）",
+        cfgCard.addView(makeSwitch(
+            "代理范围：全部网页流量（关=仅规则域名）",
             "开启：每一台 App 的 HTTP/HTTPS 都先经本地代理，再由代理转给联通网关（全站免流尝试；网关连不上会自动回退直连）。",
             "takeOverAll", true) { applyAndRestart() })
-        cfgCard.addView(makeSwitch("隧道内丢弃 QUIC（UDP 443）",
+        cfgCard.addView(makeSwitch(
+            "隧道内丢弃 QUIC（UDP 443）",
             "丢掉 QUIC 后 App 会退回 TCP、走网关，视频更容易播且照样免流；语音/视频通话这类实时业务可能受影响。",
             "dropQuic", false) { applyAndRestart() })
         addCard(cfgCard)
 
         // 本次流量卡
-        val trafficCard = card("")
+        val trafficCard = newCard()
         trafficCard.addView(sectionLabel("本次流量"))
-        trafficText = TextView(this).apply { textSize = 13f }
+        trafficText = TextView(this)
+        trafficText.textSize = 13f
         trafficCard.addView(trafficText)
         addCard(trafficCard)
 
-        // 代理日志卡
-        val logCard = card("")
+        // 日志卡
+        val logCard = newCard()
         logCard.addView(sectionLabel("代理日志（最近 15 条）"))
-        val clear = Button(this).apply { text = "清空日志"; textSize = 12f }
+        val clear = Button(this); clear.text = "清空日志"; clear.textSize = 12f
         clear.setOnClickListener { FreeProxy.clearLog(); refreshLog() }
         logCard.addView(clear)
-        logText = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.parseColor("#333333"))
-            setBackgroundColor(Color.parseColor("#F6F6F6"))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
+        logText = TextView(this)
+        logText.textSize = 11f
+        logText.setTextColor(Color.parseColor("#333333"))
+        logText.setBackgroundColor(Color.parseColor("#F6F6F6"))
+        logText.setPadding(dp(8), dp(8), dp(8), dp(8))
         logCard.addView(logText)
         addCard(logCard)
 
         // 诊断卡
-        val diagCard = card("")
+        val diagCard = newCard()
         diagCard.addView(sectionLabel("诊断"))
-        val selfBtn = Button(this).apply { text = "自检：请求是否走了代理"; textSize = 13f }
+        val selfBtn = Button(this); selfBtn.text = "自检：请求是否走了代理"; selfBtn.textSize = 13f
         selfBtn.setOnClickListener { thread { runSelfTest() } }
         diagCard.addView(selfBtn)
-        diagText = TextView(this).apply { textSize = 12f }
+        diagText = TextView(this); diagText.textSize = 12f
         diagCard.addView(diagText)
         addCard(diagCard)
 
         // 使用说明卡
-        val helpCard = card("")
+        val helpCard = newCard()
         helpCard.addView(sectionLabel("使用说明"))
-        helpCard.addView(body(
+        helpCard.addView(bodyText(
             "隧道会接管全部流量并经本地免流代理转发：命中规则的域名走联通网关（免流），没命中的直连。" +
             "UDP 与非 HTTP 的 TCP 不在免流范围内（保持直连，不断网）。热点共享开启后，" +
-            "热点设备把 HTTP 代理设为「本机IP:7078」同样走免流。首次使用需在系统弹窗里允许 VPN 配置。"
-        ))
+            "热点设备把 HTTP 代理设为「本机IP:7078」同样走免流。首次使用需在系统弹窗里允许 VPN 配置。"))
         addCard(helpCard)
 
         thread { poll() }
     }
 
-    // ---- UI 构建工具 ----
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundResource(R.drawable.card_bg)
-        setPadding(dp(14), dp(10), dp(14), dp(10))
-    }
-
-    private fun addCard(v: View) {
-        page.addView(v)
-        page.addView(View(this).apply { setPadding(0, dp(6), 0, 0) })
-    }
-
-    private fun sectionLabel(t: String) = TextView(this).apply {
-        text = t; textSize = 13f; setTextColor(Color.GRAY); setPadding(0, dp(4), 0, dp(6))
-    }
-
-    private fun title(t: String, size: Float, gravity: Int, color: Int) = TextView(this).apply {
-        text = t; textSize = size; setTextColor(color); gravity = gravity
-        setPadding(0, dp(8), 0, dp(8))
-    }
-
-    private fun body(t: String) = TextView(this).apply {
-        text = t; textSize = 12f; setTextColor(Color.parseColor("#555555"))
-    }
-
-    private fun tunnelRow(name: String, subtitle: String): LinearLayout {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val dot = TextView(this).apply {
-            text = "●"; textSize = 12f; setTextColor(Color.parseColor("#8E8E93")); setPadding(0, 0, dp(8), 0)
-        }
-        row.addView(dot)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; weightSum = 1f }
-        val nameV = TextView(this).apply { text = name; textSize = 16f; setTextColor(Color.BLACK) }
-        val subV = TextView(this).apply { text = subtitle; textSize = 11f; setTextColor(Color.GRAY) }
-        col.addView(nameV); col.addView(subV)
-        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val sw = Switch(this)
-        row.addView(sw)
-        row.tag = mapOf("dot" to dot, "sw" to sw, "sub" to subV)
-        sw.setOnCheckedChangeListener { _, checked ->
-            if (checked) {
-                if (activeKind != null) { sw.isChecked = false; return@setOnCheckedChangeListener }
-                val kind = if (row === panRow) "pan" else "fraud"
-                val intent = VpnService.prepare(this@MainActivity)
-                if (intent != null) {
-                    pendingKind = kind; pendingSuffix = null
-                    startActivityForResult(intent, 1)
-                    sw.isChecked = false
-                } else {
-                    launchTunnel(kind, null)
-                }
-            } else if (activeKind == (if (row === panRow) "pan" else "fraud")) {
-                stopTunnel()
-            }
-        }
-        return row
-    }
-
     private fun makeSwitch(text: String, desc: String, key: String, default: Boolean, onChange: (Boolean) -> Unit): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val sw = Switch(this).apply {
-            this.text = text; isChecked = prefs().getBoolean(key, default)
-            setOnCheckedChangeListener { _, checked ->
-                prefs().edit().putBoolean(key, checked).apply()
-                onChange(checked)
-            }
+        val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL
+        val sw = Switch(this)
+        sw.text = text
+        sw.isChecked = prefs().getBoolean(key, default)
+        sw.setOnCheckedChangeListener { _, checked ->
+            prefs().edit().putBoolean(key, checked).apply()
+            onChange(checked)
         }
-        val dv = TextView(this).apply { text = desc; textSize = 11f; setTextColor(Color.GRAY) }
+        val dv = TextView(this)
+        dv.text = desc; dv.textSize = 11f; dv.setTextColor(Color.GRAY)
         col.addView(sw); col.addView(dv)
         return col
-    }
-
-    private fun rebuildLan() {
-        if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
-    }
-
-    private fun applyAndRestart() {
-        if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
     }
 
     // ---- 隧道控制 ----
@@ -225,6 +222,24 @@ class MainActivity : Activity() {
     private fun stopTunnel() {
         startService(Intent(this, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP))
         activeKind = null
+    }
+
+    private fun startTunnelFor(kind: String, suffix: String?) {
+        val intent = VpnService.prepare(this)
+        if (intent != null) {
+            pendingKind = kind; pendingSuffix = suffix
+            startActivityForResult(intent, 1)
+        } else {
+            launchTunnel(kind, suffix)
+        }
+    }
+
+    private fun rebuildLan() {
+        if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
+    }
+
+    private fun applyAndRestart() {
+        if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -248,30 +263,25 @@ class MainActivity : Activity() {
             val conn = url.openConnection() as java.net.HttpURLConnection
             conn.connectTimeout = 8000; conn.readTimeout = 8000
             conn.requestMethod = "HEAD"
-            ok = (conn.responseCode in 200..399)
+            ok = conn.responseCode in 200..399
         } catch (e: Exception) {
             runOnUiThread { diagText.text = "请求失败：${e.message}" }
             return
         }
-        Thread.sleep(600)
-        val after = FreeProxy.gatewayBytes
-        val afterDir = FreeProxy.directBytes
-        val delta = after - before
-        val deltaDir = afterDir - beforeDir
-        val msg = if (delta > 0)
-            "请求成功且已走免流网关：免流流量 +${delta} B（计费 +${deltaDir} B）"
-        else if (deltaDir > 0)
-            "请求成功但走了直连（计费 +${deltaDir} B）：该目标不在免流规则内，属正常分流。"
-        else if (ok)
-            "请求成功了，但隧道没看到它：流量绕过了隧道（未接管或目标不在规则内）。"
-        else
-            "请求失败：网络不可达。"
+        try { Thread.sleep(600) } catch (_: InterruptedException) {}
+        val delta = FreeProxy.gatewayBytes - before
+        val deltaDir = FreeProxy.directBytes - beforeDir
+        val msg = when {
+            delta > 0 -> "请求成功且已走免流网关：免流流量 +$delta B（计费 +$deltaDir B）"
+            deltaDir > 0 -> "请求成功但走了直连（计费 +$deltaDir B）：该目标不在免流规则内，属正常分流。"
+            ok -> "请求成功了，但隧道没看到它：流量绕过了隧道（未接管或目标不在规则内）。"
+            else -> "请求失败：网络不可达。"
+        }
         runOnUiThread { diagText.text = msg }
     }
 
     // ---- 轮询刷新 ----
     private fun poll() {
-        var lastLog = ""
         while (true) {
             val gw = FreeProxy.gatewayBytes
             val dir = FreeProxy.directBytes
@@ -282,42 +292,34 @@ class MainActivity : Activity() {
             lastGw = gw; lastDir = dir; lastAt = now
             val total = gw + dir
             val ratio = if (total > 0) gw * 100 / total else 0
-
             val running = FreeProxy.running
-            val panDot = panRow.tag as Map<*, *>
-            val fraudDot = fraudRow.tag as Map<*, *>
+            val active = activeKind
 
             runOnUiThread {
-                // 状态卡
                 statusLabel.text = if (running)
                     "● 隧道运行中：${FreeProxy.config.name}　热点共享：${if (FreeProxy.lanShare) "开" else "关"}"
                 else "隧道未运行"
-                (panDot["dot"] as TextView).setTextColor(
-                    if (running && activeKind == "pan") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
-                (fraudDot["dot"] as TextView).setTextColor(
-                    if (running && activeKind == "fraud") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
-                (panDot["sw"] as Switch).isChecked = running && activeKind == "pan"
-                (fraudDot["sw"] as Switch).isChecked = running && activeKind == "fraud"
-
-                // 流量卡
+                panDot.setTextColor(
+                    if (running && active == "pan") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
+                fraudDot.setTextColor(
+                    if (running && active == "fraud") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
+                panSwitch.isChecked = running && active == "pan"
+                fraudSwitch.isChecked = running && active == "fraud"
                 trafficText.text =
                     "当前免流 ${fmtRate(gwRate)}　当前计费 ${fmtRate(dirRate)}\n\n" +
                     "免流（走网关）　${fmtB(gw)}\n" +
                     "计费（没走网关）　${fmtB(dir)}\n" +
-                    "合计 ${fmtB(total)} · 免流占比 ${ratio}%"
+                    "合计 ${fmtB(total)} · 免流占比 $ratio%"
                 refreshLog()
             }
-            Thread.sleep(1000)
+            try { Thread.sleep(1000) } catch (_: InterruptedException) { return }
         }
     }
 
     private fun refreshLog() {
         val logs = FreeProxy.recentLog(15)
         val text = if (logs.isEmpty()) "（暂无日志）" else logs.joinToString("\n")
-        if (text != lastLog) {
-            lastLog = text
-            logText.text = text
-        }
+        if (text != lastLog) { lastLog = text; logText.text = text }
     }
 
     private fun fmtB(b: Long): String =
