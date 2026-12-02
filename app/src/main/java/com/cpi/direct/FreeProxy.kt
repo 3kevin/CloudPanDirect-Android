@@ -150,7 +150,9 @@ object FreeProxy {
         }
     }
 
-    /** UDP ASSOCIATE：DNS/UDP 直转；QUIC 丢弃开关生效处。 */
+    /** UDP ASSOCIATE：DNS/UDP 转发；QUIC 丢弃开关生效处。
+     *  单接收线程：hev 发来的包（00 00 开头）解析后转发到目标并记录 client UDP 地址；
+     *  目标的应答包包装 SOCKS5 头发回 clientAddr（修复 DNS 应答发错地址的 bug）。 */
     private fun udpAssociate(client: Socket, out: DataOutputStream) {
         val relay = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         relay.reuseAddress = true
@@ -161,6 +163,8 @@ object FreeProxy {
                   byteArrayOf((relayPort shr 8).toByte(), relayPort.toByte()))
         out.flush()
 
+        @Volatile var clientAddr: InetSocketAddress? = null
+
         thread {
             val buf = ByteArray(65535)
             try {
@@ -168,43 +172,41 @@ object FreeProxy {
                     val pkt = DatagramPacket(buf, buf.size)
                     relay.receive(pkt)
                     val d = pkt.data
-                    if (d[2].toInt() != 0) continue
-                    val atyp = d[3].toInt()
-                    var off = 4
-                    val addr: InetAddress = when (atyp) {
-                        1 -> InetAddress.getByAddress(d.copyOfRange(4, 8)).also { off = 8 }
-                        3 -> { val len = d[4].toInt(); InetAddress.getByName(String(d, 5, len)).also { off = 5 + len } }
-                        4 -> InetAddress.getByAddress(d.copyOfRange(5, 21)).also { off = 21 }
-                        else -> continue
+                    val len = pkt.length
+                    // hev 客户端包：RSV(0) FRAG(0) ATYP ...
+                    if (len >= 4 && d[0].toInt() == 0 && d[1].toInt() == 0 && d[2].toInt() == 0) {
+                        clientAddr = InetSocketAddress(pkt.address, pkt.port)
+                        val atyp = d[3].toInt()
+                        var off = 4
+                        val addr: InetAddress = when (atyp) {
+                            1 -> InetAddress.getByAddress(d.copyOfRange(4, 8)).also { off = 8 }
+                            3 -> { val l = d[4].toInt(); InetAddress.getByName(String(d, 5, l)).also { off = 5 + l } }
+                            4 -> InetAddress.getByAddress(d.copyOfRange(5, 21)).also { off = 21 }
+                            else -> continue
+                        }
+                        val p = ((d[off].toInt() and 0xff) shl 8) or (d[off + 1].toInt() and 0xff)
+                        off += 2
+                        if (dropQuic && p == 443) continue
+                        val payload = d.copyOfRange(off, len)
+                        relay.send(DatagramPacket(payload, payload.size, addr, p))
+                    } else {
+                        // 目标应答：包装成 SOCKS5 UDP 包发回 hev 的 UDP 地址
+                        val ca = clientAddr ?: continue
+                        val wrap = ByteArrayOutputStream()
+                        wrap.write(byteArrayOf(0, 0, 0))
+                        val a = pkt.address.address
+                        if (a.size == 4) { wrap.write(byteArrayOf(1)); wrap.write(a) }
+                        else { wrap.write(byteArrayOf(4)); wrap.write(a) }
+                        wrap.write(byteArrayOf((pkt.port shr 8).toByte(), pkt.port.toByte()))
+                        wrap.write(d, 0, len)
+                        val out2 = wrap.toByteArray()
+                        relay.send(DatagramPacket(out2, out2.size, ca.address, ca.port))
                     }
-                    val p = ((d[off].toInt() and 0xff) shl 8) or (d[off + 1].toInt() and 0xff)
-                    off += 2
-                    if (dropQuic && p == 443) continue
-                    val payload = d.copyOfRange(off, pkt.length)
-                    relay.send(DatagramPacket(payload, payload.size, addr, p))
                 }
             } catch (_: Exception) { }
+            relay.close()
+            synchronized(udpSockets) { udpSockets.remove(relay) }
         }
-
-        try {
-            val buf = ByteArray(65535)
-            while (running) {
-                val pkt = DatagramPacket(buf, buf.size)
-                relay.receive(pkt)
-                val addr = pkt.address
-                val payload = pkt.data.copyOfRange(0, pkt.length)
-                val wrap = ByteArrayOutputStream()
-                wrap.write(byteArrayOf(0, 0, 0))
-                if (addr.address.size == 4) { wrap.write(byteArrayOf(1)); wrap.write(addr.address) }
-                else { wrap.write(byteArrayOf(4)); wrap.write(addr.address) }
-                wrap.write(byteArrayOf((pkt.port shr 8).toByte(), pkt.port.toByte()))
-                wrap.write(payload)
-                relay.send(DatagramPacket(wrap.toByteArray(), wrap.size(), client.inetAddress, client.port))
-            }
-        } catch (_: Exception) { }
-        try { client.getInputStream().read() } catch (_: Exception) {}
-        relay.close()
-        synchronized(udpSockets) { udpSockets.remove(relay) }
     }
 
     // ---------- HTTP 代理 ----------
