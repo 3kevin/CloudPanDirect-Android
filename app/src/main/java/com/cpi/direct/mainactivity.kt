@@ -1,7 +1,6 @@
 package com.cpi.direct
 
 import android.app.Activity
-import android.net.VpnService
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -39,6 +38,10 @@ class MainActivity : Activity() {
         toggleBtn = Button(this).apply {
             text = "启动隧道"
             setOnClickListener {
+                if (FreeProxy.running) {
+                    stopTunnel()
+                    return@setOnClickListener
+                }
                 val intent = VpnService.prepare(this@MainActivity)
                 if (intent != null) {
                     startActivityForResult(intent, 1)
