@@ -82,6 +82,14 @@ class TunnelVpnService : VpnService() {
             .addRoute("0.0.0.0", 1)
             .addRoute("128.0.0.0", 1)
             .addDnsServer("119.29.29.29")
+        // 关键：把本 App 的 UID 排除出 VPN —— FreeProxy 的出站连接直接走物理网络，
+        // 不再依赖 protect()（此设备上 protect 不可用）
+        try {
+            b.addDisallowedApplication(android.os.Process.myUid())
+            FreeProxy.log("I", "本 App UID 已排除出 VPN 路由（出站直连物理网络）")
+        } catch (e: Exception) {
+            FreeProxy.log("E", "addDisallowedApplication 失败：${e.message}")
+        }
         // 系统级 HTTP 代理（API 29+）：App 的 HTTP/HTTPS 自动走 7078 免流代理
         try {
             b.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", FreeProxy.HTTP_PORT))
