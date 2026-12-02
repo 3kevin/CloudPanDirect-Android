@@ -248,7 +248,7 @@ object FreeProxy {
                                uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
         for (endpoint in config.gateways) {
             if (gwSkipped(endpoint.host)) continue
-            val gw = try { Socket(endpoint.host, GW_PORT) } catch (_: Exception) {
+            val gw = try { Socket(endpoint.host, 443) } catch (_: Exception) {
                 skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
                 continue
             }
