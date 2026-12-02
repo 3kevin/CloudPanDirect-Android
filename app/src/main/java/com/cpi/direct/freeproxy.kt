@@ -3,21 +3,21 @@ package com.cpi.direct
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
 import kotlin.concurrent.thread
 
 /**
  * 免流代理核心（规则自 iOS CloudPanDirect 提取）：
  *  - 明文 HTTP → 153.3.236.22:443 网关（绝对 URI + X-T5-Auth: 683556433）
  *  - 443/其他 TCP → 220.181.7.1:443 CONNECT host:port@hydownload.pan.wo.cn
+ *  - UDP → SOCKS5 UDP ASSOCIATE（直转，保证 DNS/QUIC 不断网）
  *  - 苹果域名直连不免流；网关拒绝自动回退直连
- * 监听：
- *  - SOCKS5 127.0.0.1:7079（VpnService tun 隧道）
- *  - HTTP 代理 127.0.0.1:7078（本机系统代理）
- *  - LAN 共享开启时额外 0.0.0.0:7078（热点设备代理填 手机IP:7078）
  */
 object FreeProxy {
     const val SOCKS5_PORT = 7079
@@ -37,6 +37,7 @@ object FreeProxy {
     @Volatile var running = false
 
     private val servers = mutableListOf<ServerSocket>()
+    private val udpSockets = mutableListOf<DatagramSocket>()
 
     fun start(lan: Boolean) {
         if (running) return
@@ -52,6 +53,10 @@ object FreeProxy {
         synchronized(servers) {
             for (s in servers) try { s.close() } catch (_: Exception) {}
             servers.clear()
+        }
+        synchronized(udpSockets) {
+            for (s in udpSockets) try { s.close() } catch (_: Exception) {}
+            udpSockets.clear()
         }
     }
 
@@ -78,17 +83,17 @@ object FreeProxy {
         }
     }
 
-    // ---------- SOCKS5（tun 隧道） ----------
+    // ---------- SOCKS5 ----------
     private fun handleSocks5(client: Socket) {
         val inp = DataInputStream(client.getInputStream())
         val out = DataOutputStream(client.getOutputStream())
-        inp.readUnsignedByte() // ver
+        inp.readUnsignedByte()
         val n = inp.readUnsignedByte()
         readN(inp, n)
         out.write(byteArrayOf(5, 0)); out.flush()
-        inp.readUnsignedByte() // ver
+        inp.readUnsignedByte()
         val cmd = inp.readUnsignedByte()
-        inp.readUnsignedByte() // rsv
+        inp.readUnsignedByte()
         val atyp = inp.readUnsignedByte()
         val host: String = when (atyp) {
             1 -> InetAddress.getByAddress(readN(inp, 4)).hostAddress
@@ -97,9 +102,80 @@ object FreeProxy {
             else -> { client.close(); return }
         }
         val port = inp.readUnsignedShort()
-        out.write(byteArrayOf(5, 0, 0, 4) + ByteArray(16) + byteArrayOf(0, 0)); out.flush()
-        if (cmd != 1) { client.close(); return }
-        freeFlow(client, host, port)
+
+        when (cmd) {
+            1 -> {
+                out.write(byteArrayOf(5, 0, 0, 4) + ByteArray(16) + byteArrayOf(0, 0)); out.flush()
+                freeFlow(client, host, port)
+            }
+            3 -> udpAssociate(client, out, host, port)   // UDP ASSOCIATE（DNS/UDP 直转）
+            else -> client.close()
+        }
+    }
+
+    /** UDP ASSOCIATE：中继数据报直转真实目标（DNS 等保持可用；UDP 不参与免流）。 */
+    private fun udpAssociate(client: Socket, out: DataOutputStream, host: String, port: Int) {
+        val relay = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        relay.reuseAddress = true
+        val relayPort = relay.localPort
+        synchronized(udpSockets) { udpSockets.add(relay) }
+        // 回给客户端的 BND 地址：127.0.0.1:relayPort
+        out.write(byteArrayOf(5, 0, 0, 4) + InetAddress.getByName("127.0.0.1").address + byteArrayOf((relayPort shr 8).toByte(), relayPort.toByte()))
+        out.flush()
+
+        // 客户端 → 目标（解包后直接发真实 UDP）
+        thread {
+            val buf = ByteArray(65535)
+            try {
+                while (running) {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    relay.receive(pkt)
+                    // SOCKS5 UDP 头：RSV(2) FRAG(1) ATYP(1) ADDR PORT
+                    val d = pkt.data
+                    val frag = d[2].toInt()
+                    if (frag != 0) continue  // 不支持分片
+                    val atyp = d[3].toInt()
+                    var off = 4
+                    val addr: InetAddress = when (atyp) {
+                        1 -> InetAddress.getByAddress(d.copyOfRange(4, 8)).also { off = 8 }
+                        3 -> { val len = d[4].toInt(); InetAddress.getByName(String(d, 5, len)).also { off = 5 + len } }
+                        4 -> InetAddress.getByAddress(d.copyOfRange(5, 21)).also { off = 21 }
+                        else -> continue
+                    }
+                    val p = ((d[off].toInt() and 0xff) shl 8) or (d[off + 1].toInt() and 0xff)
+                    off += 2
+                    val payload = d.copyOfRange(off, pkt.length)
+                    val outPkt = DatagramPacket(payload, payload.size, addr, p)
+                    relay.send(outPkt)
+                }
+            } catch (_: Exception) { }
+        }
+
+        // 目标 → 客户端（包装 SOCKS5 UDP 头回给 hev）
+        try {
+            val buf = ByteArray(65535)
+            while (running) {
+                val pkt = DatagramPacket(buf, buf.size)
+                relay.receive(pkt)
+                val addr = pkt.address
+                val payload = pkt.data.copyOfRange(0, pkt.length)
+                val wrap = ByteArrayOutputStream()
+                wrap.write(byteArrayOf(0, 0, 0))
+                if (addr.address.size == 4) {
+                    wrap.write(byteArrayOf(1)); wrap.write(addr.address)
+                } else {
+                    wrap.write(byteArrayOf(4)); wrap.write(addr.address)
+                }
+                wrap.write(byteArrayOf((pkt.port shr 8).toByte(), pkt.port.toByte()))
+                wrap.write(payload)
+                val outPkt = DatagramPacket(wrap.toByteArray(), wrap.size(), client.inetAddress, client.port)
+                relay.send(outPkt)
+            }
+        } catch (_: Exception) { }
+        // 客户端 TCP 断开后中继自然超时关闭
+        try { client.getInputStream().read() } catch (_: Exception) {}
+        relay.close()
+        synchronized(udpSockets) { udpSockets.remove(relay) }
     }
 
     // ---------- HTTP 代理（本机系统代理 / 热点设备） ----------
@@ -148,7 +224,9 @@ object FreeProxy {
             req.append("Host: $CDN_IP\r\n")
             for (l in headers) {
                 val lower = l.lowercase()
-                if (lower.startsWith("host:") || lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
+                // CONNECT 形态按 svpn.json 的 del 规则：去掉客户端 Host，伪装由网关识别
+                if (uri == null && (lower.startsWith("host:") || lower.startsWith("x-online-host"))) continue
+                if (lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
                 req.append(l).append("\r\n")
             }
             req.append("\r\n")
@@ -160,9 +238,11 @@ object FreeProxy {
             }
             gatewayBytes++
             if (uri != null) {
-                val sb = StringBuilder("${uri2method(uri)} $uri $ver\r\n")
+                // 明文借网关：保留 Host（HTTP/1.1 必需），仅换回真实请求行
+                val sb = StringBuilder("GET $uri $ver\r\n")
                 for (l in headers) {
-                    if (l.lowercase().startsWith("host:")) continue
+                    val lower = l.lowercase()
+                    if (lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
                     sb.append(l).append("\r\n")
                 }
                 sb.append("\r\n")
@@ -178,15 +258,16 @@ object FreeProxy {
         }
     }
 
-    private fun uri2method(uri: String): String = if (uri.startsWith("CONNECT")) "CONNECT" else "GET"
-
     private fun fallbackDirect(client: Socket, host: String, port: Int,
                                uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
         val up = try { Socket(host, port) } catch (_: Exception) { return }
         try {
             if (uri != null) {
-                val sb = StringBuilder("${uri2method(uri)} $uri $ver\r\n")
-                for (l in headers) sb.append(l).append("\r\n")
+                val sb = StringBuilder("GET $uri $ver\r\n")
+                for (l in headers) {
+                    if (l.lowercase().startsWith("x-online-host") || lowerGuard(l)) continue
+                    sb.append(l).append("\r\n")
+                }
                 sb.append("\r\n")
                 up.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1) + rest)
             } else {
@@ -196,6 +277,8 @@ object FreeProxy {
             pipe(client, up)
         } catch (_: Exception) { }
     }
+
+    private fun lowerGuard(l: String) = l.lowercase().startsWith("proxy-")
 
     private fun directRaw(client: Socket, host: String, port: Int) {
         directBytes++
