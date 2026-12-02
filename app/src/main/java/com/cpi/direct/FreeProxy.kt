@@ -12,14 +12,18 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * 免流代理核心 v2（全功能，对齐 iOS 版）。
- * protectSocket 由 TunnelVpnService 注入 —— 所有出站连接必须调用它绕过 tun，否则死循环。
+ * 免流代理核心（忠实移植 iOS RuleEngine/ProxyCore 模型）：
+ *  - HTTP(80)：TCP 直连 http 网关 153.3.236.22:443，首行改写绝对 URI + Host: 153.3.236.22 + X-T5-Auth，
+ *    删除 Host/X-Online-Host/X-T5-Auth 后转发原头（对应 iOS core.http 模板）
+ *  - HTTPS(CONNECT)：CONNECT host:port@pathHost → 网关池轮换（endpoint:443），
+ *    删除 Host/X-Online-Host，不额外加 Host（对应 iOS core.https + GatewayPolicy）
+ *  - 所有网关失败 → 跳过缓存 60s → 全挂回退直连
+ *  - 出站 socket 经 protect / UID 排除绕过 tun
  */
 object FreeProxy {
     const val SOCKS5_PORT = 7079
     const val HTTP_PORT = 7078
 
-    private const val AUTH = "683556433"
     private val DIRECT = listOf("apple.com", "icloud.com", "mzstatic.com")
     private const val SKIP_MS = 60_000L
 
@@ -31,7 +35,6 @@ object FreeProxy {
     @Volatile var running = false
     @Volatile var config: FreeConfig = FreeConfig.pan()
 
-    // 由 TunnelVpnService 注入
     @Volatile var protectSocket: ((java.net.Socket) -> Unit)? = null
     @Volatile var protectDatagramSocket: ((DatagramSocket) -> Unit)? = null
     @Volatile var resolveHost: ((String) -> java.net.InetAddress?)? = null
@@ -90,7 +93,7 @@ object FreeProxy {
         }
     }
 
-    /** 创建受保护的出站 Socket（不被 tun 捕获）。域名先经 DnsKit 解析（系统解析器在 VPN 内会死循环）。 */
+    /** 创建受保护的出站 Socket；域名经 DnsKit 解析（系统解析器在 VPN 内会死循环） */
     private fun newSocket(host: String, port: Int): Socket {
         val addr = if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")))
             InetAddress.getByName(host)
@@ -98,6 +101,7 @@ object FreeProxy {
         val s = Socket()
         protectSocket?.invoke(s)
         s.connect(InetSocketAddress(addr, port), 15000)
+        s.soTimeout = 30000
         return s
     }
 
@@ -124,7 +128,7 @@ object FreeProxy {
         }
     }
 
-    // ---------- SOCKS5 ----------
+    // ---------- SOCKS5（保留：hev 等外部调用） ----------
     private fun handleSocks5(client: Socket) {
         val inp = DataInputStream(client.getInputStream())
         val out = DataOutputStream(client.getOutputStream())
@@ -147,16 +151,15 @@ object FreeProxy {
         when (cmd) {
             1 -> {
                 out.write(byteArrayOf(5, 0, 0, 4) + ByteArray(16) + byteArrayOf(0, 0)); out.flush()
-                freeFlow(client, host, port)
+                route(client, host, port, isConnect = false, uri = null, ver = "HTTP/1.1",
+                      headers = emptyList(), rest = ByteArray(0))
             }
             3 -> udpAssociate(client, out)
             else -> client.close()
         }
     }
 
-    /** UDP ASSOCIATE：DNS/UDP 转发；QUIC 丢弃开关生效处。
-     *  单接收线程：hev 发来的包（00 00 开头）解析后转发到目标并记录 client UDP 地址；
-     *  目标的应答包包装 SOCKS5 头发回 clientAddr（修复 DNS 应答发错地址的 bug）。 */
+    /** UDP ASSOCIATE：转发（DNS 等）。单线程区分 client/target 包。 */
     private fun udpAssociate(client: Socket, out: DataOutputStream) {
         val relay = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         relay.reuseAddress = true
@@ -168,7 +171,6 @@ object FreeProxy {
         out.flush()
 
         val clientAddr = arrayOf<InetSocketAddress?>(null)
-
         thread {
             val buf = ByteArray(65535)
             try {
@@ -177,7 +179,6 @@ object FreeProxy {
                     relay.receive(pkt)
                     val d = pkt.data
                     val len = pkt.length
-                    // hev 客户端包：RSV(0) FRAG(0) ATYP ...
                     if (len >= 4 && d[0].toInt() == 0 && d[1].toInt() == 0 && d[2].toInt() == 0) {
                         clientAddr[0] = InetSocketAddress(pkt.address, pkt.port)
                         val atyp = d[3].toInt()
@@ -194,7 +195,6 @@ object FreeProxy {
                         val payload = d.copyOfRange(off, len)
                         relay.send(DatagramPacket(payload, payload.size, addr, p))
                     } else {
-                        // 目标应答：包装成 SOCKS5 UDP 包发回 hev 的 UDP 地址
                         val ca = clientAddr[0] ?: continue
                         val wrap = ByteArrayOutputStream()
                         wrap.write(byteArrayOf(0, 0, 0))
@@ -224,52 +224,93 @@ object FreeProxy {
         val ver = first[2]
         if (method == "CONNECT") {
             val (h, p) = splitAuthority(target, 443)
-            freeFlow(client, h, p)
+            route(client, h, p, isConnect = true, uri = null, ver = ver,
+                  headers = lines.drop(1), rest = rest)
             return
         }
         val host = lines.firstOrNull { it.lowercase().startsWith("host:") }
             ?.substringAfter(":")?.trim()?.substringBefore(":") ?: hostOf(target)
-        freeFlow(client, host, portOf(target, lines, 80))
+        val port = portOf(target, 80)
+        val uri = if (target.lowercase().startsWith("http://"))
+            "/" + target.substringAfter("://").substringAfter('/', missingDelimiterValue = "")
+        else target
+        route(client, host, port, isConnect = false, uri = uri, ver = ver,
+              headers = lines.drop(1), rest = rest)
     }
 
-    // ---------- 免流分流决策 ----------
-    private fun freeFlow(client: Socket, host: String, port: Int) {
-        if (DIRECT.any { host.endsWith(it) }) { directRaw(client, host, port); return }
-
-        val matched = config.matchHosts.any { host.endsWith(it) || host == it }
-        if (!matched && !takeOverAll) { directRaw(client, host, port); return }
-
-        if (port == 80) {
-            val (head, rest) = readHead(client) ?: return
-            val lines = String(head, Charsets.ISO_8859_1).split("\r\n")
-            val first = lines.firstOrNull()?.split(" ") ?: return
-            if (first.size < 3) return
-            val realHost = lines.firstOrNull { it.lowercase().startsWith("host:") }
-                ?.substringAfter(":")?.trim()?.substringBefore(":") ?: host
-            gatewayConnect(client, realHost, 80, first[1], first[2], lines.drop(1), rest)
+    // ---------- 分流决策（对应 iOS RuleEngine.decide） ----------
+    private fun route(client: Socket, host: String, port: Int, isConnect: Boolean,
+                      uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
+        if (DIRECT.any { host.endsWith(it) }) {
+            log("I", "SESSION $host:$port → 直连（苹果域名）")
+            directFlow(client, host, port)
             return
         }
-        gatewayConnect(client, host, port, null, "HTTP/1.1", emptyList(), ByteArray(0))
+        val matched = config.matchHosts.any { host.endsWith(it) || host == it }
+        if (!matched && !takeOverAll) {
+            directFlow(client, host, port)
+            return
+        }
+        if (isConnect || port != 80) {
+            // HTTPS / CONNECT → 网关 CONNECT 形态（iOS core.https + 网关池）
+            gatewayConnect(client, host, port, headers, rest)
+        } else {
+            // HTTP 80 → http 网关改写形态（iOS core.http）
+            httpGatewayFlow(client, host, uri ?: "/", ver, headers, rest)
+        }
     }
 
-    /** 走免流网关（池内轮换 + 失败跳过 60s + 回退直连）。uri == null 表示 CONNECT 透传。 */
+    /** HTTP 免流：TCP 连 http 网关(153.3.236.22:443)，首行改写绝对 URI + 加 Host/X-T5-Auth。 */
+    private fun httpGatewayFlow(client: Socket, host: String, uri: String, ver: String,
+                                headers: List<String>, rest: ByteArray) {
+        val gw = try { newSocket(config.httpGateway, config.httpPort) } catch (e: Exception) {
+            log("E", "HTTP 网关连接失败：${e.message} → 回退直连 $host:80")
+            fallbackDirect(client, host, 80, uri, ver, headers, rest)
+            return
+        }
+        try {
+            val sb = StringBuilder()
+            sb.append("GET http://").append(host).append(uri).append(" ").append(ver).append("\r\n")
+            sb.append("Host: ").append(config.httpGateway).append("\r\n")
+            sb.append("X-T5-Auth: ").append(config.auth).append("\r\n")
+            for (l in headers) {
+                val lower = l.lowercase()
+                if (lower.startsWith("host:") || lower.startsWith("x-online-host") ||
+                    lower.startsWith("x-t5-auth") || lower.startsWith("proxy-") ||
+                    lower.startsWith("keep-alive:") || lower.startsWith("connection:")) continue
+                sb.append(l).append("\r\n")
+            }
+            sb.append("\r\n")
+            gw.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1) + rest)
+            gw.getOutputStream().flush()
+            log("I", "SESSION http://$host$uri → HTTP网关 ${config.httpGateway}")
+            gatewayBytes++
+            pipe(client, gw) { n -> gatewayBytes += n }
+        } catch (e: Exception) {
+            try { gw.close() } catch (_: Exception) {}
+            fallbackDirect(client, host, 80, uri, ver, headers, rest)
+        }
+    }
+
+    /** HTTPS 免流：CONNECT host:port@pathHost → 网关池（endpoint:443），删 Host/X-Online-Host。 */
     private fun gatewayConnect(client: Socket, host: String, port: Int,
-                               uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
+                               headers: List<String>, rest: ByteArray) {
         for (endpoint in config.gateways) {
             if (gwSkipped(endpoint.host)) continue
             val gw = try { newSocket(endpoint.host, 443) } catch (_: Exception) {
                 skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
+                log("E", "网关 ${endpoint.name} 连接失败，跳过")
                 continue
             }
             try {
                 val req = StringBuilder()
-                req.append(if (uri != null) "CONNECT $host:80@${config.pathHost} $ver\r\n"
-                           else "CONNECT $host:$port@${config.pathHost} $ver\r\n")
-                req.append("Host: ${endpoint.host}\r\n")
+                req.append("CONNECT ").append(host).append(":").append(port)
+                    .append("@").append(config.pathHost).append(" HTTP/1.1\r\n")
                 for (l in headers) {
                     val lower = l.lowercase()
-                    if (uri == null && (lower.startsWith("host:") || lower.startsWith("x-online-host"))) continue
-                    if (lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
+                    if (lower.startsWith("host:") || lower.startsWith("x-online-host") ||
+                        lower.startsWith("proxy-") || lower.startsWith("connection:") ||
+                        lower.startsWith("keep-alive:")) continue
                     req.append(l).append("\r\n")
                 }
                 req.append("\r\n")
@@ -278,24 +319,14 @@ object FreeProxy {
                 if (!status.contains(" 200")) {
                     log("E", "网关 ${endpoint.name} 拒绝（$status）$host:$port")
                     skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
+                    try { gw.close() } catch (_: Exception) {}
                     continue
                 }
-                gatewayBytes++
-                if (uri != null) {
-                    val sb = StringBuilder("GET $uri $ver\r\n")
-                    for (l in headers) {
-                        val lower = l.lowercase()
-                        if (lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
-                        sb.append(l).append("\r\n")
-                    }
-                    sb.append("\r\n")
-                    gw.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1) + rest)
-                } else {
-                    client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
-                    client.getOutputStream().flush()
-                }
+                client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
+                client.getOutputStream().flush()
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
-                pipe(client, gw)
+                gatewayBytes++
+                pipe(client, gw) { n -> gatewayBytes += n }
                 return
             } catch (e: Exception) {
                 try { gw.close() } catch (_: Exception) {}
@@ -303,17 +334,21 @@ object FreeProxy {
             }
         }
         log("E", "所有网关不可用，回退直连 $host:$port")
-        fallbackDirect(client, host, port, uri, ver, headers, rest)
+        fallbackDirect(client, host, port, null, "HTTP/1.1", headers, rest)
     }
 
     private fun fallbackDirect(client: Socket, host: String, port: Int,
                                uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
-        val up = try { newSocket(host, port) } catch (_: Exception) { return }
+        val up = try { newSocket(host, port) } catch (_: Exception) {
+            log("E", "回退直连失败 $host:$port")
+            return
+        }
         try {
             if (uri != null) {
-                val sb = StringBuilder("GET $uri $ver\r\n")
+                val sb = StringBuilder("GET http://").append(host).append(uri).append(" ").append(ver).append("\r\n")
                 for (l in headers) {
-                    if (l.lowercase().startsWith("x-online-host") || l.lowercase().startsWith("proxy-")) continue
+                    val lower = l.lowercase()
+                    if (lower.startsWith("x-online-host") || lower.startsWith("proxy-")) continue
                     sb.append(l).append("\r\n")
                 }
                 sb.append("\r\n")
@@ -323,14 +358,14 @@ object FreeProxy {
                 up.getOutputStream().flush()
             }
             directBytes++
-            pipe(client, up)
+            pipe(client, up) { n -> directBytes += n }
         } catch (_: Exception) { }
     }
 
-    private fun directRaw(client: Socket, host: String, port: Int) {
-        directBytes++
+    private fun directFlow(client: Socket, host: String, port: Int) {
         val up = try { newSocket(host, port) } catch (_: Exception) { return }
-        pipe(client, up)
+        directBytes++
+        pipe(client, up) { n -> directBytes += n }
     }
 
     // ---------- 工具 ----------
@@ -380,7 +415,7 @@ object FreeProxy {
         return target.substringBefore(':')
     }
 
-    private fun portOf(target: String, headers: List<String>, default: Int): Int {
+    private fun portOf(target: String, default: Int): Int {
         if (target.lowercase().startsWith("http://")) return 80
         if (target.contains(":")) return target.substringAfter(':').toIntOrNull() ?: default
         return default
@@ -393,15 +428,15 @@ object FreeProxy {
         return h to (p.toIntOrNull() ?: defaultPort)
     }
 
-    private fun pipe(a: Socket, b: Socket) {
-        val t1 = thread { copy(a, b) }
-        copy(b, a)
+    private fun pipe(a: Socket, b: Socket, onBytes: (Int) -> Unit) {
+        val t1 = thread { copy(a, b, onBytes) }
+        copy(b, a, onBytes)
         try { t1.join(500) } catch (_: InterruptedException) {}
         try { a.close() } catch (_: Exception) {}
         try { b.close() } catch (_: Exception) {}
     }
 
-    private fun copy(src: Socket, dst: Socket) {
+    private fun copy(src: Socket, dst: Socket, onBytes: (Int) -> Unit) {
         try {
             val inp = src.getInputStream()
             val out = dst.getOutputStream()
@@ -410,6 +445,7 @@ object FreeProxy {
                 val n = inp.read(buf)
                 if (n <= 0) break
                 out.write(buf, 0, n)
+                onBytes(n)
             }
             try { dst.shutdownOutput() } catch (_: Exception) {}
         } catch (_: Exception) { }
