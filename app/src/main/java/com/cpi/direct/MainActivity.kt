@@ -274,32 +274,33 @@ class MainActivity : Activity() {
         pendingKind = null; pendingSuffix = null
     }
 
-    // ---- 自检 ----
+    // ---- 自检：显式走 7078 代理链（URLConnection 不吃 VPN 系统代理） ----
     private fun runSelfTest() {
-        val before = FreeProxy.gatewayBytes
-        val beforeDir = FreeProxy.directBytes
-        runOnUiThread { diagText.text = "正在通过隧道请求 https://www.baidu.com …" }
-        var ok = false
+        val gwBefore = FreeProxy.gatewayBytes
+        runOnUiThread { diagText.text = "正在通过免流代理请求 www.baidu.com:443 …" }
         try {
-            val url = java.net.URL("https://www.baidu.com/")
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 8000; conn.readTimeout = 8000
-            conn.requestMethod = "HEAD"
-            ok = conn.responseCode in 200..399
+            val p = java.net.Socket("127.0.0.1", FreeProxy.HTTP_PORT)
+            p.soTimeout = 15000
+            p.getOutputStream().write(
+                "CONNECT www.baidu.com:443 HTTP/1.1\r\nHost: www.baidu.com\r\n\r\n".toByteArray())
+            p.getOutputStream().flush()
+            val buf = ByteArray(1024)
+            val n = p.getInputStream().read(buf)
+            val status = String(buf, 0, maxOf(n, 0), Charsets.ISO_8859_1).split("\r\n").firstOrNull() ?: ""
+            Thread.sleep(800)
+            val gwDelta = FreeProxy.gatewayBytes - gwBefore
+            val msg = when {
+                status.contains(" 200") && gwDelta > 0 ->
+                    "✅ 代理链路通：CONNECT 200 · 免流字节 +$gwDelta B（已走网关）"
+                status.contains(" 200") ->
+                    "代理返回 200 但网关计数未变（可能走了直连回退），网络可用"
+                else -> "代理链路失败（$status）——看上方日志定位网关错误"
+            }
+            runOnUiThread { diagText.text = msg }
+            p.close()
         } catch (e: Exception) {
-            runOnUiThread { diagText.text = "请求失败：${e.message}" }
-            return
+            runOnUiThread { diagText.text = "自检失败：${e.message}" }
         }
-        try { Thread.sleep(600) } catch (_: InterruptedException) {}
-        val delta = FreeProxy.gatewayBytes - before
-        val deltaDir = FreeProxy.directBytes - beforeDir
-        val msg = when {
-            delta > 0 -> "请求成功且已走免流网关：免流流量 +$delta B（计费 +$deltaDir B）"
-            deltaDir > 0 -> "请求成功但走了直连（计费 +$deltaDir B）：该目标不在免流规则内，属正常分流。"
-            ok -> "请求成功了，但隧道没看到它：流量绕过了隧道（未接管或目标不在规则内）。"
-            else -> "请求失败：网络不可达。"
-        }
-        runOnUiThread { diagText.text = msg }
     }
 
     // ---- 轮询刷新 ----
