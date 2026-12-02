@@ -167,7 +167,7 @@ object FreeProxy {
                   byteArrayOf((relayPort shr 8).toByte(), relayPort.toByte()))
         out.flush()
 
-        @Volatile var clientAddr: InetSocketAddress? = null
+        val clientAddr = arrayOf<InetSocketAddress?>(null)
 
         thread {
             val buf = ByteArray(65535)
@@ -179,7 +179,7 @@ object FreeProxy {
                     val len = pkt.length
                     // hev 客户端包：RSV(0) FRAG(0) ATYP ...
                     if (len >= 4 && d[0].toInt() == 0 && d[1].toInt() == 0 && d[2].toInt() == 0) {
-                        clientAddr = InetSocketAddress(pkt.address, pkt.port)
+                        clientAddr[0] = InetSocketAddress(pkt.address, pkt.port)
                         val atyp = d[3].toInt()
                         var off = 4
                         val addr: InetAddress = when (atyp) {
@@ -195,7 +195,7 @@ object FreeProxy {
                         relay.send(DatagramPacket(payload, payload.size, addr, p))
                     } else {
                         // 目标应答：包装成 SOCKS5 UDP 包发回 hev 的 UDP 地址
-                        val ca = clientAddr ?: continue
+                        val ca = clientAddr[0] ?: continue
                         val wrap = ByteArrayOutputStream()
                         wrap.write(byteArrayOf(0, 0, 0))
                         val a = pkt.address.address
