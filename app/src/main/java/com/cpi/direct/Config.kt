@@ -56,6 +56,14 @@ data class FreeConfig(
             val suffix = Regex("@([A-Za-z0-9.:\\-]+)").find(first)?.groupValues?.get(1)
                 ?: if (kind == "fraud") "dm.wo.com.cn" else "hydownload.pan.wo.cn"
             val matchHosts = mutableListOf(suffix.substringBefore(':'))
+            // 与 iOS 生效规则一致：云盘隧道补充 h5/pan.wo.cn 家族
+            if (kind == "pan") {
+                val base = suffix.substringBefore(':')
+                if (base == "hydownload.pan.wo.cn") {
+                    if ("h5.pan.wo.cn" !in matchHosts) matchHosts.add("h5.pan.wo.cn")
+                    if ("pan.wo.cn" !in matchHosts) matchHosts.add("pan.wo.cn")
+                }
+            }
             val auth = Regex("X-T5-Auth: ([0-9]+)").find(first)?.groupValues?.get(1) ?: "683556433"
             return FreeConfig(
                 name = root.optString("name", if (kind == "fraud") "联通反诈直连" else "联通云盘直连"),
