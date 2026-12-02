@@ -34,6 +34,7 @@ object FreeProxy {
     // 由 TunnelVpnService 注入
     @Volatile var protectSocket: ((java.net.Socket) -> Unit)? = null
     @Volatile var protectDatagramSocket: ((DatagramSocket) -> Unit)? = null
+    @Volatile var resolveHost: ((String) -> java.net.InetAddress?)? = null
 
     private val skip = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -89,11 +90,14 @@ object FreeProxy {
         }
     }
 
-    /** 创建受保护的出站 Socket（不被 tun 捕获） */
+    /** 创建受保护的出站 Socket（不被 tun 捕获）。域名先经 DnsKit 解析（系统解析器在 VPN 内会死循环）。 */
     private fun newSocket(host: String, port: Int): Socket {
+        val addr = if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")))
+            InetAddress.getByName(host)
+        else resolveHost?.invoke(host) ?: InetAddress.getByName(host)
         val s = Socket()
         protectSocket?.invoke(s)
-        s.connect(InetSocketAddress(host, port), 15000)
+        s.connect(InetSocketAddress(addr, port), 15000)
         return s
     }
 
