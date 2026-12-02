@@ -77,7 +77,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 首次启动时把内置默认配置落盘，供配置编辑页读写
-        for ((kind, def) in listOf("pan" to FreeConfig.PAN_DEFAULT_JSON, "fraud" to FreeConfig.FRAUD_DEFAULT_JSON)) {
+        for ((kind, def) in listOf("pan" to FreeConfig.defaultJSON("pan"), "fraud" to FreeConfig.defaultJSON("fraud"))) {
             val f = File(filesDir, if (kind == "fraud") "fraud-svpn.json" else "svpn.json")
             if (!f.exists()) f.writeText(def)
         }
