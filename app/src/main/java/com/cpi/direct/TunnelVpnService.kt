@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import java.io.File
-import org.json.JSONObject
 import kotlin.concurrent.thread
 
 class TunnelVpnService : VpnService() {
@@ -42,39 +41,22 @@ class TunnelVpnService : VpnService() {
         FreeProxy.log("I", "隧道启动：${FreeProxy.config.name} · 后缀 @${FreeProxy.config.pathHost}")
 
         FreeProxy.protectSocket = { socket ->
-            val ok = try { protect(socket) } catch (e: Exception) { false }
+            var ok = try { protect(socket) } catch (_: Exception) { false }
+            if (!ok) {
+                // 个别设备上首次 protect 失败，重试一次
+                ok = try { protect(socket) } catch (_: Exception) { false }
+            }
             FreeProxy.log("D", "protect socket: $ok")
             ok
         }
         FreeProxy.protectDatagramSocket = { dg ->
-            val ok = try { protect(dg) } catch (e: Exception) { false }
+            var ok = try { protect(dg) } catch (_: Exception) { false }
+            if (!ok) ok = try { protect(dg) } catch (_: Exception) { false }
             FreeProxy.log("D", "protect datagram: $ok")
             ok
         }
 
         startTunnel(lan)
-
-        // 自检：VPN 建立后，测试 protect() 是否真的能让 socket 绕过 tun
-        thread {
-            try { Thread.sleep(2000) } catch (_: InterruptedException) {}
-            try {
-                val testSocket = java.net.Socket()
-                val protected = protect(testSocket)
-                FreeProxy.log("I", "VPN自检：protect() 调用=${protected}")
-                testSocket.connect(java.net.InetSocketAddress("220.181.7.1", 443), 5000)
-                FreeProxy.log("I", "VPN自检：直连网关 220.181.7.1:443 成功（protect 生效）")
-                testSocket.close()
-
-                val test2 = java.net.Socket()
-                protect(test2)
-                test2.connect(java.net.InetSocketAddress("119.29.29.29", 53), 5000)
-                FreeProxy.log("I", "VPN自检：直连 DNS 119.29.29.29:53 成功")
-                test2.close()
-            } catch (e: Exception) {
-                FreeProxy.log("E", "VPN自检失败：${e.message} —— protect() 可能没有生效")
-            }
-        }
-
         return START_STICKY
     }
 
@@ -82,18 +64,20 @@ class TunnelVpnService : VpnService() {
         if (tun != null) return
         FreeProxy.start(lan)
 
+        // 关键修复：0.0.0.0/0 前缀长度 0 在部分设备上无效，用两条 /1 路由覆盖全部 IPv4
         val pfd = Builder()
             .setSession(FreeProxy.config.name)
             .setMtu(8500)
             .addAddress("198.18.0.1", 32)
-            .addRoute("0.0.0.0", 0)
+            .addRoute("0.0.0.0", 1)
+            .addRoute("128.0.0.0", 1)
             .addDnsServer("119.29.29.29")
             .establish() ?: run {
             FreeProxy.log("E", "establish() 返回 null —— VPN 接口建立失败")
             stopSelf(); return
         }
         tun = pfd
-        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd}")
+        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd} · 路由 0.0.0.0/1 + 128.0.0.0/1")
 
         val cfg = File(cacheDir, "hev.yaml")
         cfg.writeText(
@@ -117,6 +101,26 @@ class TunnelVpnService : VpnService() {
             FreeProxy.log("E", "hev-socks5-tunnel 启动失败：${e.message}")
         }
         startForeground()
+
+        // 自检：确认路由生效 + protect 生效
+        thread {
+            try { Thread.sleep(2500) } catch (_: InterruptedException) {}
+            try {
+                val s1 = java.net.Socket()
+                val p1 = try { protect(s1) } catch (_: Exception) { false }
+                s1.connect(java.net.InetSocketAddress("220.181.7.1", 443), 5000)
+                FreeProxy.log("I", "VPN自检：protect=$p1 · 直连网关 220.181.7.1:443 OK")
+                s1.close()
+
+                // 未 protect 的 socket：应被 tun 捕获并经代理链转发（验证路由生效）
+                val s2 = java.net.Socket()
+                s2.connect(java.net.InetSocketAddress("220.181.7.1", 443), 8000)
+                FreeProxy.log("I", "VPN自检：未 protect 连接也 OK（经隧道链转发）")
+                s2.close()
+            } catch (e: Exception) {
+                FreeProxy.log("E", "VPN自检失败：${e.message}")
+            }
+        }
     }
 
     private fun startForeground() {
