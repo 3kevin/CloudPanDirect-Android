@@ -152,7 +152,7 @@ class MainActivity : Activity() {
         // 生效规则卡
         val ruleCard = newCard()
         ruleCard.addView(sectionLabel("生效规则（4 条）"))
-        ruleCard.addView(bodyText("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关\n其余 → 直连（代理范围可切换为全部网页流量）"))
+        ruleCard.addView(bodyText("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关（HTTP 走 153.3.236.22 改写，HTTPS 走网关池 CONNECT）\n其余 → passthrough 直连"))
         addCard(ruleCard)
 
         // 配置卡
@@ -164,7 +164,7 @@ class MainActivity : Activity() {
             "lanShare", false) { applyAndRestart() })
         cfgCard.addView(makeSwitch(
             "代理范围：全部网页流量（关=仅规则域名）",
-            "开启：每一台 App 的 HTTP/HTTPS 都先经本地代理，再由代理转给联通网关（全站免流尝试；网关连不上会自动回退直连）。",
+            "遵循 iOS RuleEngine：命中规则的域名走联通网关免流，未命中的 passthrough 直连（保持系统代理接收全部 HTTP/HTTPS，由代理按规则分流；网关连不上会自动回退直连）。",
             "takeOverAll", true) { applyAndRestart() })
         cfgCard.addView(makeSwitch(
             "隧道内丢弃 QUIC（UDP 443）",
