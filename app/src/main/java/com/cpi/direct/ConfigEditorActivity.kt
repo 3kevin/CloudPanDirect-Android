@@ -7,9 +7,10 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 
-/** 配置编辑页：读写 filesDir 下的 svpn.json / fraud-svpn.json（重新连接隧道后生效）。 */
 class ConfigEditorActivity : Activity() {
 
     private lateinit var editor: EditText
@@ -21,7 +22,7 @@ class ConfigEditorActivity : Activity() {
         val fileName = if (kind == "fraud") "fraud-svpn.json" else "svpn.json"
         val file = File(filesDir, fileName)
         if (!file.exists()) {
-            file.writeText(if (kind == "fraud") FreeConfig.FRAUD_DEFAULT_JSON else FreeConfig.PAN_DEFAULT_JSON)
+            file.writeText(FreeConfig.defaultJSON(kind))
         }
 
         val pad = (14 * resources.displayMetrics.density).toInt()
@@ -31,7 +32,8 @@ class ConfigEditorActivity : Activity() {
 
         val title = TextView(this)
         title.text = "编辑${if (kind == "fraud") "反诈" else "云盘"}配置（$fileName）"
-        title.textSize = 16f; title.setTextColor(Color.BLACK)
+        title.textSize = 16f
+        title.setTextColor(Color.BLACK)
         title.setPadding(0, 0, 0, pad / 2)
         root.addView(title)
 
@@ -42,10 +44,11 @@ class ConfigEditorActivity : Activity() {
         editor.typeface = android.graphics.Typeface.MONOSPACE
         root.addView(editor)
 
-        val save = Button(this); save.text = "保存（重新连接隧道后生效）"
+        val save = Button(this)
+        save.text = "保存（重新连接隧道后生效）"
         save.setOnClickListener {
             try {
-                org.json.JSONObject(editor.text.toString())  // 校验 JSON 合法
+                org.json.JSONObject(editor.text.toString())
                 file.writeText(editor.text.toString())
                 Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
                 finish()
