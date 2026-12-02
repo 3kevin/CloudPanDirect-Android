@@ -1,8 +1,8 @@
 package com.cpi.direct
 
-data class GatewayEndpoint(val name: String, val host: String)
-
 import org.json.JSONObject
+
+data class GatewayEndpoint(val name: String, val host: String)
 
 /** 从 svpn.json / fraud-svpn.json 结构解析出的免流配置（与 iOS ConfigStore 同源字段）。 */
 data class FreeConfig(
