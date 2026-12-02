@@ -12,13 +12,13 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * 免流代理核心（忠实移植 iOS RuleEngine/ProxyCore 模型）：
- *  - HTTP(80)：TCP 直连 http 网关 153.3.236.22:443，首行改写绝对 URI + Host: 153.3.236.22 + X-T5-Auth，
- *    删除 Host/X-Online-Host/X-T5-Auth 后转发原头（对应 iOS core.http 模板）
- *  - HTTPS(CONNECT)：CONNECT host:port@pathHost → 网关池轮换（endpoint:443），
- *    删除 Host/X-Online-Host，不额外加 Host（对应 iOS core.https + GatewayPolicy）
- *  - 所有网关失败 → 跳过缓存 60s → 全挂回退直连
- *  - 出站 socket 经 protect / UID 排除绕过 tun
+ * 免流代理核心（忠实移植 iOS RuleEngine 模型，v24 审计修复版）：
+ *  - HTTP(80)：命中规则 → TCP 连 http 网关 153.3.236.22:443，首行改写绝对 URI +
+ *    Host: 153.3.236.22 + X-T5-Auth，删除 Host/X-Online-Host/X-T5-Auth（iOS core.http）
+ *  - HTTPS(CONNECT)：命中规则 → CONNECT host:port@pathHost → 网关池轮换（iOS core.https + 网关池）
+ *  - 未命中 / 苹果域名 → passthrough 直连（iOS passthrough；CONNECT 直连前先回 200）
+ *  - 网关 200 应答完整读取到 \r\n\r\n；管道前清除 soTimeout（长连接不被误杀）
+ *  - 字节按 pipe 实际转发量计数
  */
 object FreeProxy {
     const val SOCKS5_PORT = 7079
@@ -78,7 +78,7 @@ object FreeProxy {
         thread(name = "socks5") { serve(SOCKS5_PORT, true) }
         thread(name = "http-loopback") { serve(HTTP_PORT, true) }
         if (lan) thread(name = "http-lan") { serve(HTTP_PORT, false) }
-        log("I", "免流代理已启动：隧道=${config.name} · 热点共享=${if (lan) "开" else "关"} · QUIC丢弃=${if (dropQuic) "开" else "关"}")
+        log("I", "免流代理已启动：隧道=${config.name} · 热点共享=${if (lan) "开" else "关"}")
     }
 
     fun stop() {
@@ -93,7 +93,7 @@ object FreeProxy {
         }
     }
 
-    /** 创建受保护的出站 Socket；域名经 DnsKit 解析（系统解析器在 VPN 内会死循环） */
+    /** 出站 Socket：域名经 DnsKit 解析；connect 前尝试 protect；读超时 15s（握手期），管道前清零。 */
     private fun newSocket(host: String, port: Int): Socket {
         val addr = if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")))
             InetAddress.getByName(host)
@@ -101,7 +101,7 @@ object FreeProxy {
         val s = Socket()
         protectSocket?.invoke(s)
         s.connect(InetSocketAddress(addr, port), 15000)
-        s.soTimeout = 30000
+        s.soTimeout = 15000
         return s
     }
 
@@ -128,7 +128,7 @@ object FreeProxy {
         }
     }
 
-    // ---------- SOCKS5（保留：hev 等外部调用） ----------
+    // ---------- SOCKS5（备用入口） ----------
     private fun handleSocks5(client: Socket) {
         val inp = DataInputStream(client.getInputStream())
         val out = DataOutputStream(client.getOutputStream())
@@ -151,7 +151,7 @@ object FreeProxy {
         when (cmd) {
             1 -> {
                 out.write(byteArrayOf(5, 0, 0, 4) + ByteArray(16) + byteArrayOf(0, 0)); out.flush()
-                route(client, host, port, isConnect = false, uri = null, ver = "HTTP/1.1",
+                route(client, host, port, isConnect = true, uri = null, ver = "HTTP/1.1",
                       headers = emptyList(), rest = ByteArray(0))
             }
             3 -> udpAssociate(client, out)
@@ -159,10 +159,9 @@ object FreeProxy {
         }
     }
 
-    /** UDP ASSOCIATE：转发（DNS 等）。单线程区分 client/target 包。 */
+    /** UDP ASSOCIATE 转发（DNS 等）。 */
     private fun udpAssociate(client: Socket, out: DataOutputStream) {
         val relay = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
-        relay.reuseAddress = true
         protectDatagramSocket?.invoke(relay)
         val relayPort = relay.localPort
         synchronized(udpSockets) { udpSockets.add(relay) }
@@ -213,7 +212,7 @@ object FreeProxy {
         }
     }
 
-    // ---------- HTTP 代理 ----------
+    // ---------- HTTP 代理入口 ----------
     private fun handleHttpProxy(client: Socket) {
         val (head, rest) = readHead(client) ?: return
         val lines = String(head, Charsets.ISO_8859_1).split("\r\n")
@@ -241,26 +240,27 @@ object FreeProxy {
     // ---------- 分流决策（对应 iOS RuleEngine.decide） ----------
     private fun route(client: Socket, host: String, port: Int, isConnect: Boolean,
                       uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
+        // 苹果域名直连（iOS passthrough 白名单）
         if (DIRECT.any { host.endsWith(it) }) {
             log("I", "SESSION $host:$port → 直连（苹果域名）")
-            directFlow(client, host, port)
+            directFlow(client, host, port, isConnect)
             return
         }
         val matched = config.matchHosts.any { host.endsWith(it) || host == it }
-        if (!matched && !takeOverAll) {
-            directFlow(client, host, port)
+        if (!matched) {
+            // iOS：未命中规则 → passthrough 直连
+            log("I", "SESSION $host:$port → 直连（未命中规则）")
+            directFlow(client, host, port, isConnect)
             return
         }
         if (isConnect || port != 80) {
-            // HTTPS / CONNECT → 网关 CONNECT 形态（iOS core.https + 网关池）
             gatewayConnect(client, host, port, headers, rest)
         } else {
-            // HTTP 80 → http 网关改写形态（iOS core.http）
             httpGatewayFlow(client, host, uri ?: "/", ver, headers, rest)
         }
     }
 
-    /** HTTP 免流：TCP 连 http 网关(153.3.236.22:443)，首行改写绝对 URI + 加 Host/X-T5-Auth。 */
+    /** HTTP 免流（iOS core.http 模板）：连 http 网关，首行改写绝对 URI + Host/X-T5-Auth。 */
     private fun httpGatewayFlow(client: Socket, host: String, uri: String, ver: String,
                                 headers: List<String>, rest: ByteArray) {
         val gw = try { newSocket(config.httpGateway, config.httpPort) } catch (e: Exception) {
@@ -277,14 +277,14 @@ object FreeProxy {
                 val lower = l.lowercase()
                 if (lower.startsWith("host:") || lower.startsWith("x-online-host") ||
                     lower.startsWith("x-t5-auth") || lower.startsWith("proxy-") ||
-                    lower.startsWith("keep-alive:") || lower.startsWith("connection:")) continue
+                    lower.startsWith("connection:") || lower.startsWith("keep-alive:")) continue
                 sb.append(l).append("\r\n")
             }
             sb.append("\r\n")
             gw.getOutputStream().write(sb.toString().toByteArray(Charsets.ISO_8859_1) + rest)
             gw.getOutputStream().flush()
+            gw.soTimeout = 0
             log("I", "SESSION http://$host$uri → HTTP网关 ${config.httpGateway}")
-            gatewayBytes++
             pipe(client, gw) { n -> gatewayBytes += n }
         } catch (e: Exception) {
             try { gw.close() } catch (_: Exception) {}
@@ -292,7 +292,7 @@ object FreeProxy {
         }
     }
 
-    /** HTTPS 免流：CONNECT host:port@pathHost → 网关池（endpoint:443），删 Host/X-Online-Host。 */
+    /** HTTPS 免流（iOS core.https + 网关池）：CONNECT host:port@pathHost，删 Host/X-Online-Host。 */
     private fun gatewayConnect(client: Socket, host: String, port: Int,
                                headers: List<String>, rest: ByteArray) {
         for (endpoint in config.gateways) {
@@ -315,17 +315,18 @@ object FreeProxy {
                 }
                 req.append("\r\n")
                 gw.getOutputStream().write(req.toString().toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
-                val status = readStatusLine(gw) ?: ""
+                // 完整读取网关 200 应答头（到 \r\n\r\n），分片到达也不会污染 TLS 流
+                val status = readHeadFrom(gw) ?: ""
                 if (!status.contains(" 200")) {
-                    log("E", "网关 ${endpoint.name} 拒绝（$status）$host:$port")
+                    log("E", "网关 ${endpoint.name} 拒绝（${status.split("\r\n").firstOrNull() ?: "无响应"}）$host:$port")
                     skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
                     try { gw.close() } catch (_: Exception) {}
                     continue
                 }
                 client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 client.getOutputStream().flush()
+                gw.soTimeout = 0
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
-                gatewayBytes++
                 pipe(client, gw) { n -> gatewayBytes += n }
                 return
             } catch (e: Exception) {
@@ -357,15 +358,25 @@ object FreeProxy {
                 up.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 up.getOutputStream().flush()
             }
-            directBytes++
+            up.soTimeout = 0
             pipe(client, up) { n -> directBytes += n }
         } catch (_: Exception) { }
     }
 
-    private fun directFlow(client: Socket, host: String, port: Int) {
-        val up = try { newSocket(host, port) } catch (_: Exception) { return }
-        directBytes++
-        pipe(client, up) { n -> directBytes += n }
+    /** passthrough 直连；CONNECT 形态必须先回 200 再管道。 */
+    private fun directFlow(client: Socket, host: String, port: Int, isConnect: Boolean) {
+        val up = try { newSocket(host, port) } catch (_: Exception) {
+            log("E", "直连失败 $host:$port")
+            return
+        }
+        try {
+            if (isConnect) {
+                client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
+                client.getOutputStream().flush()
+            }
+            up.soTimeout = 0
+            pipe(client, up) { n -> directBytes += n }
+        } catch (_: Exception) { }
     }
 
     // ---------- 工具 ----------
@@ -383,18 +394,24 @@ object FreeProxy {
         return all.copyOfRange(0, i) to all.copyOfRange(i + 4, all.size)
     }
 
+    /** 从 socket 读完整头部块（到 \r\n\r\n），返回状态行。 */
+    private fun readHeadFrom(sock: Socket): String? {
+        val buf = ByteArrayOutputStream()
+        val tmp = ByteArray(4096)
+        while (!String(buf.toByteArray(), Charsets.ISO_8859_1).contains("\r\n\r\n")) {
+            val n = try { sock.getInputStream().read(tmp) } catch (_: Exception) { return null }
+            if (n <= 0) return null
+            buf.write(tmp, 0, n)
+            if (buf.size() > 32 * 1024) return null
+        }
+        return String(buf.toByteArray(), Charsets.ISO_8859_1).split("\r\n").firstOrNull()
+    }
+
     private fun indexOfDoubleCrlf(all: ByteArray): Int? {
         for (i in 0 until all.size - 3) {
             if (all[i] == 13.toByte() && all[i + 1] == 10.toByte() && all[i + 2] == 13.toByte() && all[i + 3] == 10.toByte()) return i
         }
         return null
-    }
-
-    private fun readStatusLine(sock: Socket): String? {
-        val buf = ByteArray(1024)
-        val n = try { sock.getInputStream().read(buf) } catch (_: Exception) { return null }
-        if (n <= 0) return null
-        return String(buf, 0, n, Charsets.ISO_8859_1).split("\r\n").firstOrNull()
     }
 
     private fun readN(inp: DataInputStream, n: Int): ByteArray {
