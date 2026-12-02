@@ -11,7 +11,9 @@ import org.json.JSONObject
 
 /**
  * VpnService：tun → hev-socks5-tunnel → 本机 SOCKS5(7079) → 免流核心。
- * 关键：所有出站 socket 必须调用 protect() 绕过 tun，否则会形成死循环。
+ * 关键：hev-socks5-tunnel 进程的所有出站 socket 必须调用 protect()。
+ * FreeProxy 的代理 listener 只在 127.0.0.1 上（loopback 不经过 tun，无需 protect）。
+ * 但 FreeProxy 自己连网关/真实目标的出站 socket 必须 protect。
  */
 class TunnelVpnService : VpnService() {
 
@@ -44,9 +46,13 @@ class TunnelVpnService : VpnService() {
         FreeProxy.clearLog()
         FreeProxy.log("I", "隧道启动：${FreeProxy.config.name} · 后缀 @${FreeProxy.config.pathHost}")
 
-        // 把 protect 函数传给代理核心 —— 这是 Android VPN 必须的（iOS 系统自动处理）
+        // 注入 protect 函数 —— 所有出站 TCP socket 必须调用
         FreeProxy.protectSocket = { socket ->
             try { protect(socket) } catch (_: Exception) {}
+        }
+        // UDP 也需要 protect
+        FreeProxy.protectDatagramSocket = { dg ->
+            try { protect(dg) } catch (_: Exception) {}
         }
 
         startTunnel(lan)
@@ -81,6 +87,9 @@ class TunnelVpnService : VpnService() {
               level: warn
             """.trimIndent()
         )
+        // 关键：hev-socks5-tunnel 打开的 SOCKS5 连接（到 127.0.0.1:7079）不需要 protect（loopback），
+        // 但如果 hev 自己需要出网（比如 SOCKS5 UDP），那些 socket 也要 protect。
+        // 这里通过 VpnService 的 protect 是对 socket fd 的操作。
         hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, pfd.fd)
         startForeground()
     }
