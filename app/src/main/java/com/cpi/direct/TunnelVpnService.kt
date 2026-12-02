@@ -1,16 +1,17 @@
 package com.cpi.direct
 
+import android.content.Intent
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import java.io.File
+import org.json.JSONObject
 
 /**
  * VpnService：tun → hev-socks5-tunnel → 本机 SOCKS5(7079) → 免流核心。
- * 隧道选择（云盘/反诈）由 MainActivity 通过 Intent extra 传入。
+ * 配置优先级：filesDir 内用户编辑的 json → 内置默认。
  */
 class TunnelVpnService : VpnService() {
 
@@ -24,13 +25,21 @@ class TunnelVpnService : VpnService() {
         }
         val kind = intent?.getStringExtra(EXTRA_KIND) ?: "pan"
         val suffix = intent?.getStringExtra(EXTRA_SUFFIX)
-        val lan = getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("lanShare", false)
-        val takeOverAll = getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("takeOverAll", true)
-        val dropQuic = getSharedPreferences("cfg", MODE_PRIVATE).getBoolean("dropQuic", false)
+        val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
+        val lan = prefs.getBoolean("lanShare", false)
+        val takeOverAll = prefs.getBoolean("takeOverAll", true)
+        val dropQuic = prefs.getBoolean("dropQuic", false)
 
-        FreeProxy.config = if (kind == "fraud")
-            FreeConfig.fraud(suffix ?: "dm.wo.com.cn")
-        else FreeConfig.pan()
+        // 配置：用户编辑过的 filesDir json 优先，否则内置默认
+        val jsonFile = File(filesDir, if (kind == "fraud") "fraud-svpn.json" else "svpn.json")
+        val jsonText = if (jsonFile.exists()) {
+            try { jsonFile.readText() } catch (_: Exception) { defaultJSON(kind) }
+        } else defaultJSON(kind)
+        FreeProxy.config = FreeConfig.fromJSON(kind, jsonText)
+        if (kind == "fraud" && suffix != null && suffix != FreeProxy.config.pathHost) {
+            // UI 传入的后缀覆盖（如切换 A/B 后缀形态）
+            FreeProxy.config = FreeConfig.fromJSON(kind, jsonText.replace(FreeProxy.config.pathHost, suffix))
+        }
         FreeProxy.takeOverAll = takeOverAll
         FreeProxy.dropQuic = dropQuic
         FreeProxy.resetTraffic()
@@ -40,6 +49,9 @@ class TunnelVpnService : VpnService() {
         startTunnel(lan)
         return START_STICKY
     }
+
+    private fun defaultJSON(kind: String): String =
+        if (kind == "fraud") FreeConfig.FRAUD_DEFAULT_JSON else FreeConfig.PAN_DEFAULT_JSON
 
     private fun startTunnel(lan: Boolean) {
         if (tun != null) return
