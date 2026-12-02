@@ -12,14 +12,8 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /**
- * 免流代理核心 v2（全功能，对齐 iOS 版）：
- *  - 双隧道配置（云盘/反诈），运行时可切换
- *  - 网关池轮换 + 失败跳过缓存（60s）+ 自动回退直连
- *  - 代理范围：仅规则域名 / 全部网页流量
- *  - QUIC（UDP 443）丢弃开关
- *  - 热点共享：HTTP 代理监听 0.0.0.0:7078
- *  - UDP ASSOCIATE 直转（DNS 保活）
- *  - 内存日志环形缓冲
+ * 免流代理核心 v2（全功能，对齐 iOS 版）。
+ * protectSocket 由 TunnelVpnService 注入 —— 所有出站连接必须调用它绕过 tun，否则死循环。
  */
 object FreeProxy {
     const val SOCKS5_PORT = 7079
@@ -32,15 +26,17 @@ object FreeProxy {
     @Volatile var gatewayBytes = 0L
     @Volatile var directBytes = 0L
     @Volatile var lanShare = false
-    @Volatile var takeOverAll = true          // 代理范围：true=全部网页流量 false=仅规则域名
+    @Volatile var takeOverAll = true
     @Volatile var dropQuic = false
     @Volatile var running = false
     @Volatile var config: FreeConfig = FreeConfig.pan()
 
-    // 网关失败跳过缓存
+    // 由 TunnelVpnService 注入
+    @Volatile var protectSocket: ((java.net.Socket) -> Unit)? = null
+    @Volatile var protectDatagramSocket: ((DatagramSocket) -> Unit)? = null
+
     private val skip = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    // 日志环形缓冲
     private val logBuf = ArrayDeque<String>()
     private const val LOG_MAX = 3000
 
@@ -63,9 +59,7 @@ object FreeProxy {
 
     fun clearLog() = synchronized(logBuf) { logBuf.clear() }
 
-    fun resetTraffic() {
-        gatewayBytes = 0; directBytes = 0
-    }
+    fun resetTraffic() { gatewayBytes = 0; directBytes = 0 }
 
     private fun gwSkipped(host: String): Boolean {
         val until = skip[host] ?: return false
@@ -93,6 +87,14 @@ object FreeProxy {
             for (s in udpSockets) try { s.close() } catch (_: Exception) {}
             udpSockets.clear()
         }
+    }
+
+    /** 创建受保护的出站 Socket（不被 tun 捕获） */
+    private fun newSocket(host: String, port: Int): Socket {
+        val s = Socket()
+        protectSocket?.invoke(s)
+        s.connect(InetSocketAddress(host, port), 15000)
+        return s
     }
 
     private fun serve(port: Int, loopbackOnly: Boolean) {
@@ -148,10 +150,11 @@ object FreeProxy {
         }
     }
 
-    /** UDP ASSOCIATE：直转（DNS 保活）；QUIC 丢弃开关生效处。 */
+    /** UDP ASSOCIATE：DNS/UDP 直转；QUIC 丢弃开关生效处。 */
     private fun udpAssociate(client: Socket, out: DataOutputStream) {
         val relay = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         relay.reuseAddress = true
+        protectDatagramSocket?.invoke(relay)
         val relayPort = relay.localPort
         synchronized(udpSockets) { udpSockets.add(relay) }
         out.write(byteArrayOf(5, 0, 0, 4) + InetAddress.getByName("127.0.0.1").address +
@@ -176,7 +179,7 @@ object FreeProxy {
                     }
                     val p = ((d[off].toInt() and 0xff) shl 8) or (d[off + 1].toInt() and 0xff)
                     off += 2
-                    if (dropQuic && p == 443) continue   // QUIC 丢弃
+                    if (dropQuic && p == 443) continue
                     val payload = d.copyOfRange(off, pkt.length)
                     relay.send(DatagramPacket(payload, payload.size, addr, p))
                 }
@@ -248,7 +251,7 @@ object FreeProxy {
                                uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
         for (endpoint in config.gateways) {
             if (gwSkipped(endpoint.host)) continue
-            val gw = try { Socket(endpoint.host, 443) } catch (_: Exception) {
+            val gw = try { newSocket(endpoint.host, 443) } catch (_: Exception) {
                 skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
                 continue
             }
@@ -299,7 +302,7 @@ object FreeProxy {
 
     private fun fallbackDirect(client: Socket, host: String, port: Int,
                                uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
-        val up = try { Socket(host, port) } catch (_: Exception) { return }
+        val up = try { newSocket(host, port) } catch (_: Exception) { return }
         try {
             if (uri != null) {
                 val sb = StringBuilder("GET $uri $ver\r\n")
@@ -320,7 +323,7 @@ object FreeProxy {
 
     private fun directRaw(client: Socket, host: String, port: Int) {
         directBytes++
-        val up = try { Socket(host, port) } catch (_: Exception) { return }
+        val up = try { newSocket(host, port) } catch (_: Exception) { return }
         pipe(client, up)
     }
 
