@@ -30,6 +30,7 @@ class MainActivity : Activity() {
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
+    private var pendingSuffix: String? = null
     private var lastGw = 0L
     private var lastDir = 0L
     private var lastAt = 0L
