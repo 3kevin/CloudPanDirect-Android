@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private var lastDir = 0L
     private var lastAt = 0L
     private var lastLog = ""
+    @Volatile private var suppressSwitch = false   // 程序化 setChecked 时抑制监听器（修复开关打不开）
 
     private fun prefs() = getSharedPreferences("cfg", MODE_PRIVATE)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -65,8 +67,20 @@ class MainActivity : Activity() {
         return v
     }
 
+    private fun setCheckedSafe(sw: Switch, checked: Boolean) {
+        suppressSwitch = true
+        sw.isChecked = checked
+        suppressSwitch = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 首次启动时把内置默认配置落盘，供配置编辑页读写
+        for ((kind, def) in listOf("pan" to FreeConfig.PAN_DEFAULT_JSON, "fraud" to FreeConfig.FRAUD_DEFAULT_JSON)) {
+            val f = File(filesDir, if (kind == "fraud") "fraud-svpn.json" else "svpn.json")
+            if (!f.exists()) f.writeText(def)
+        }
+
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(Color.parseColor("#F2F2F7"))
         page = LinearLayout(this)
@@ -75,28 +89,21 @@ class MainActivity : Activity() {
         scroll.addView(page)
         setContentView(scroll)
 
-        // 标题
         val title = TextView(this)
         title.text = "联通直连"; title.textSize = 20f; title.gravity = Gravity.CENTER
-        title.setPadding(0, dp(8), 0, dp(12))
-        title.setTextColor(Color.BLACK)
+        title.setPadding(0, dp(8), 0, dp(12)); title.setTextColor(Color.BLACK)
         page.addView(title)
 
         // 状态卡
         val statusCard = newCard()
         statusLabel = TextView(this)
-        statusLabel.textSize = 13f
-        statusLabel.setTextColor(Color.GRAY)
-        statusLabel.text = "隧道未运行"
+        statusLabel.textSize = 13f; statusLabel.setTextColor(Color.GRAY); statusLabel.text = "隧道未运行"
         statusCard.addView(statusLabel)
         statusCard.addView(sectionLabel("状态"))
-        // 云盘直连行
-        val panRow = LinearLayout(this)
-        panRow.orientation = LinearLayout.HORIZONTAL
+        val panRow = LinearLayout(this); panRow.orientation = LinearLayout.HORIZONTAL
         panRow.gravity = Gravity.CENTER_VERTICAL
-        panDot = TextView(this)
-        panDot.text = "●"; panDot.textSize = 12f; panDot.setTextColor(Color.parseColor("#8E8E93"))
-        panDot.setPadding(0, 0, dp(8), 0)
+        panDot = TextView(this); panDot.text = "●"; panDot.textSize = 12f
+        panDot.setTextColor(Color.parseColor("#8E8E93")); panDot.setPadding(0, 0, dp(8), 0)
         panRow.addView(panDot)
         val panCol = LinearLayout(this); panCol.orientation = LinearLayout.VERTICAL
         val panName = TextView(this); panName.text = "云盘直连"; panName.textSize = 16f; panName.setTextColor(Color.BLACK)
@@ -108,13 +115,10 @@ class MainActivity : Activity() {
         panSwitch = Switch(this)
         panRow.addView(panSwitch)
         statusCard.addView(panRow)
-        // 反诈直连行
-        val fraudRow = LinearLayout(this)
-        fraudRow.orientation = LinearLayout.HORIZONTAL
+        val fraudRow = LinearLayout(this); fraudRow.orientation = LinearLayout.HORIZONTAL
         fraudRow.gravity = Gravity.CENTER_VERTICAL
-        fraudDot = TextView(this)
-        fraudDot.text = "●"; fraudDot.textSize = 12f; fraudDot.setTextColor(Color.parseColor("#8E8E93"))
-        fraudDot.setPadding(0, 0, dp(8), 0)
+        fraudDot = TextView(this); fraudDot.text = "●"; fraudDot.textSize = 12f
+        fraudDot.setTextColor(Color.parseColor("#8E8E93")); fraudDot.setPadding(0, 0, dp(8), 0)
         fraudRow.addView(fraudDot)
         val fraudCol = LinearLayout(this); fraudCol.orientation = LinearLayout.VERTICAL
         val fraudName = TextView(this); fraudName.text = "反诈直连"; fraudName.textSize = 16f; fraudName.setTextColor(Color.BLACK)
@@ -128,6 +132,22 @@ class MainActivity : Activity() {
         statusCard.addView(fraudRow)
         addCard(statusCard)
 
+        // 开关监听（带抑制守卫）
+        panSwitch.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
+            if (checked) {
+                fraudSwitch.isChecked = false
+                startTunnelFor("pan", null)
+            } else if (activeKind == "pan") stopTunnel()
+        }
+        fraudSwitch.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
+            if (checked) {
+                panSwitch.isChecked = false
+                startTunnelFor("fraud", null)
+            } else if (activeKind == "fraud") stopTunnel()
+        }
+
         // 生效规则卡
         val ruleCard = newCard()
         ruleCard.addView(sectionLabel("生效规则（4 条）"))
@@ -140,7 +160,7 @@ class MainActivity : Activity() {
         cfgCard.addView(makeSwitch(
             "热点共享（局域网设备连代理）",
             "开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。",
-            "lanShare", false) { rebuildLan() })
+            "lanShare", false) { applyAndRestart() })
         cfgCard.addView(makeSwitch(
             "代理范围：全部网页流量（关=仅规则域名）",
             "开启：每一台 App 的 HTTP/HTTPS 都先经本地代理，再由代理转给联通网关（全站免流尝试；网关连不上会自动回退直连）。",
@@ -149,13 +169,18 @@ class MainActivity : Activity() {
             "隧道内丢弃 QUIC（UDP 443）",
             "丢掉 QUIC 后 App 会退回 TCP、走网关，视频更容易播且照样免流；语音/视频通话这类实时业务可能受影响。",
             "dropQuic", false) { applyAndRestart() })
+        val editPan = Button(this); editPan.text = "编辑云盘配置（svpn.json）"; editPan.textSize = 13f
+        editPan.setOnClickListener { startActivity(ConfigEditorActivity.intent(this, "pan")) }
+        cfgCard.addView(editPan)
+        val editFraud = Button(this); editFraud.text = "编辑反诈配置（fraud-svpn.json）"; editFraud.textSize = 13f
+        editFraud.setOnClickListener { startActivity(ConfigEditorActivity.intent(this, "fraud")) }
+        cfgCard.addView(editFraud)
         addCard(cfgCard)
 
         // 本次流量卡
         val trafficCard = newCard()
         trafficCard.addView(sectionLabel("本次流量"))
-        trafficText = TextView(this)
-        trafficText.textSize = 13f
+        trafficText = TextView(this); trafficText.textSize = 13f
         trafficCard.addView(trafficText)
         addCard(trafficCard)
 
@@ -166,8 +191,7 @@ class MainActivity : Activity() {
         clear.setOnClickListener { FreeProxy.clearLog(); refreshLog() }
         logCard.addView(clear)
         logText = TextView(this)
-        logText.textSize = 11f
-        logText.setTextColor(Color.parseColor("#333333"))
+        logText.textSize = 11f; logText.setTextColor(Color.parseColor("#333333"))
         logText.setBackgroundColor(Color.parseColor("#F6F6F6"))
         logText.setPadding(dp(8), dp(8), dp(8), dp(8))
         logCard.addView(logText)
@@ -235,10 +259,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun rebuildLan() {
-        if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
-    }
-
     private fun applyAndRestart() {
         if (FreeProxy.running) { stopTunnel(); startTunnelFor(activeKind ?: "pan", null) }
     }
@@ -300,12 +320,12 @@ class MainActivity : Activity() {
                 statusLabel.text = if (running)
                     "● 隧道运行中：${FreeProxy.config.name}　热点共享：${if (FreeProxy.lanShare) "开" else "关"}"
                 else "隧道未运行"
+                setCheckedSafe(panSwitch, running && active == "pan")
+                setCheckedSafe(fraudSwitch, running && active == "fraud")
                 panDot.setTextColor(
                     if (running && active == "pan") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
                 fraudDot.setTextColor(
                     if (running && active == "fraud") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
-                panSwitch.isChecked = running && active == "pan"
-                fraudSwitch.isChecked = running && active == "fraud"
                 trafficText.text =
                     "当前免流 ${fmtRate(gwRate)}　当前计费 ${fmtRate(dirRate)}\n\n" +
                     "免流（走网关）　${fmtB(gw)}\n" +
