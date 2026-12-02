@@ -51,7 +51,7 @@ class TunnelVpnService : VpnService() {
     }
 
     private fun defaultJSON(kind: String): String =
-        if (kind == "fraud") FreeConfig.FRAUD_DEFAULT_JSON else FreeConfig.PAN_DEFAULT_JSON
+        if (kind == "fraud") FreeConfig.defaultJSON("fraud") else FreeConfig.defaultJSON("pan")
 
     private fun startTunnel(lan: Boolean) {
         if (tun != null) return
