@@ -204,6 +204,13 @@ class MainActivity : Activity() {
         val clear = Button(this); clear.text = "清空日志"; clear.setTextColor(Color.parseColor("#0DA675")); clear.textSize = 12f
         clear.setOnClickListener { FreeProxy.clearLog(); refreshLog() }
         logCard.addView(clear)
+        val selfTest = Button(this); selfTest.text = "自检（DNS/直连/代理/网关）"; selfTest.setTextColor(Color.parseColor("#0DA675")); selfTest.textSize = 12f
+        selfTest.setOnClickListener {
+            startService(Intent(this, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_SELFTEST))
+            android.widget.Toast.makeText(this, "自检已触发，3 秒后看日志", android.widget.Toast.LENGTH_SHORT).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshLog() }, 3500)
+        }
+        logCard.addView(selfTest)
         logText = TextView(this)
         logText.textSize = 11f; logText.setTextColor(Color.parseColor("#333333"))
         logText.setBackgroundColor(Color.parseColor("#F6F6F6"))

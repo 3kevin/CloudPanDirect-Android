@@ -32,6 +32,10 @@ class TunnelVpnService : VpnService() {
             stopAll()
             return START_NOT_STICKY
         }
+        if (action == ACTION_SELFTEST) {
+            FreeProxy.selfTest()
+            return START_STICKY
+        }
         val kind = intent?.getStringExtra(EXTRA_KIND) ?: "pan"
         val suffix = intent?.getStringExtra(EXTRA_SUFFIX)
         val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
@@ -119,24 +123,8 @@ class TunnelVpnService : VpnService() {
         startForeground()
         if (fullTunnel) startDnsRelay(pfd)
 
-        // 自检
-        thread {
-            try { Thread.sleep(2500) } catch (_: InterruptedException) {}
-            try {
-                val ip = DnsKit.resolve("www.baidu.com")
-                FreeProxy.log("I", "VPN自检：DNS 解析 www.baidu.com → ${ip?.hostAddress ?: "失败"}")
-                if (ip != null) {
-                    val s = java.net.Socket()
-                    FreeProxy.protectSocket?.invoke(s)
-                    s.connect(java.net.InetSocketAddress(ip, 443), 5000)
-                    FreeProxy.log("I", "VPN自检：直连 baidu:443 OK · 链路就绪")
-                    s.close()
-                }
-                FreeProxy.log("I", "提示：浏览器直接打开任意网页即可免流（系统代理已生效）")
-            } catch (e: Exception) {
-                FreeProxy.log("E", "VPN自检失败：${e.message}")
-            }
-        }
+        // 自检（1=DNS 2=直连 3=本地代理 4=网关握手）
+        FreeProxy.selfTest()
     }
 
     /** tun DNS 转发线程：只处理 UDP dst=53，其余包丢弃。 */
@@ -208,6 +196,7 @@ class TunnelVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.cpi.direct.STOP"
+        const val ACTION_SELFTEST = "com.cpi.direct.SELFTEST"
         const val EXTRA_KIND = "kind"
         const val EXTRA_SUFFIX = "suffix"
     }

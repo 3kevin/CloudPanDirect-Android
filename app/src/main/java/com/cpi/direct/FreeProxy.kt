@@ -67,6 +67,52 @@ object FreeProxy {
 
     fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0) }
 
+    /** v105：四步自检，把「到底断在哪」直接写进日志。
+     *  1=DNS 2=直连出网 3=本地代理端口 4=网关 CONNECT 握手 */
+    fun selfTest() {
+        thread(name = "selftest") {
+            try { Thread.sleep(800) } catch (_: InterruptedException) {}
+            log("I", "自检开始（1=DNS 2=直连 3=本地代理 4=网关握手）")
+            val ip = try { DnsKit.resolve("www.baidu.com") } catch (_: Exception) { null }
+            log(if (ip != null) "I" else "E", "自检1 DNS：www.baidu.com → ${ip?.hostAddress ?: "失败"}")
+            if (ip != null) {
+                try {
+                    val s = Socket(); protectSocket?.invoke(s)
+                    s.connect(InetSocketAddress(ip, 443), 6000); s.close()
+                    log("I", "自检2 直连：${ip.hostAddress}:443 ✔")
+                } catch (e: Exception) {
+                    log("E", "自检2 直连：${ip.hostAddress}:443 ✘ ${e.message}")
+                }
+            }
+            try {
+                val s = Socket(); s.connect(InetSocketAddress("127.0.0.1", HTTP_PORT), 2000); s.close()
+                log("I", "自检3 本地代理 127.0.0.1:$HTTP_PORT ✔")
+            } catch (e: Exception) {
+                log("E", "自检3 本地代理 127.0.0.1:$HTTP_PORT ✘ ${e.message}")
+            }
+            val host = config.matchHosts.firstOrNull()
+            val ep = config.gateways.firstOrNull()
+            if (host != null && ep != null) {
+                try {
+                    val gw = Socket(); protectSocket?.invoke(gw)
+                    gw.connect(InetSocketAddress(InetAddress.getByName(ep.host), 443), 6000)
+                    gw.soTimeout = 6000
+                    val req = "CONNECT $host:443@${config.pathHost} HTTP/1.1\r\nHost: $host\r\n\r\n"
+                    gw.getOutputStream().write(req.toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
+                    val line = java.io.BufferedReader(java.io.InputStreamReader(gw.getInputStream())).readLine()
+                    gw.close()
+                    log(if (line?.contains(" 200") == true) "I" else "E",
+                        "自检4 网关 ${ep.name}(${ep.host}) → ${line ?: "无响应"}")
+                } catch (e: Exception) {
+                    log("E", "自检4 网关 ${ep.name}(${ep.host}) ✘ ${e.message}")
+                }
+            } else {
+                log("E", "自检4 跳过：规则表或网关池为空")
+            }
+            log("I", "自检结束")
+        }
+    }
+
     private fun gwSkipped(host: String): Boolean {
         val until = skip[host] ?: return false
         if (System.currentTimeMillis() > until) { skip.remove(host); return false }
@@ -264,8 +310,8 @@ object FreeProxy {
         }
         val matched = config.matchHosts.any { host.endsWith(it) || host == it }
         if (!matched) {
-            // iOS：未命中规则 → passthrough 直连
-            log("I", "SESSION $host:$port → 直连（未命中规则）")
+            // iOS：未命中规则 → passthrough 直连（规则表见「生效规则」；云盘默认只 3 个域名）
+            log("I", "SESSION $host:$port → 直连（未命中规则，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
             directFlow(client, host, port, isConnect)
             return
         }
