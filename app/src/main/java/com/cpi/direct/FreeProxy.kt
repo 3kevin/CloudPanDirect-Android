@@ -287,7 +287,7 @@ object FreeProxy {
             gw.getOutputStream().flush()
             gw.soTimeout = 0
             log("I", "SESSION http://$host$uri → HTTP网关 ${config.httpGateway}")
-            pipe(client, gw) { n -> gatewayBytes.addAndGet(n) }
+            pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
         } catch (e: Exception) {
             try { gw.close() } catch (_: Exception) {}
             fallbackDirect(client, host, 80, uri, ver, headers, rest)
@@ -329,7 +329,7 @@ object FreeProxy {
                 client.getOutputStream().flush()
                 gw.soTimeout = 0
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
-                pipe(client, gw) { n -> gatewayBytes.addAndGet(n) }
+                pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
                 return
             } catch (e: Exception) {
                 try { gw.close() } catch (_: Exception) {}
@@ -361,7 +361,7 @@ object FreeProxy {
                 up.getOutputStream().flush()
             }
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes.addAndGet(n) }
+            pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
         } catch (_: Exception) { }
     }
 
@@ -377,7 +377,7 @@ object FreeProxy {
                 client.getOutputStream().flush()
             }
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes.addAndGet(n) }
+            pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
         } catch (_: Exception) { }
     }
 
