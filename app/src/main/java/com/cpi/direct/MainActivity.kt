@@ -92,8 +92,16 @@ class MainActivity : Activity() {
 
         val title = TextView(this)
         title.text = "联通直连"; title.textSize = 20f; title.gravity = Gravity.CENTER
-        title.setPadding(0, dp(8), 0, dp(12)); title.setTextColor(Color.BLACK)
+        title.setPadding(0, dp(8), 0, dp(2)); title.setTextColor(Color.BLACK)
         page.addView(title)
+
+        val ver = TextView(this)
+        ver.text = "引擎 v98 · Android 全功能版"
+        ver.textSize = 10f
+        ver.gravity = Gravity.CENTER
+        ver.setTextColor(Color.parseColor("#8E8E93"))
+        ver.setPadding(0, 0, 0, dp(12))
+        page.addView(ver)
 
         // 状态卡
         val statusCard = newCard()
