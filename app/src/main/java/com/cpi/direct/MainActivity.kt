@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         // 日志卡
         val logCard = newCard()
         logCard.addView(sectionLabel("代理日志（最近 15 条）"))
-        val clear = Button(this); clear.text = "清空日志"; clear.textSize = 12f
+        val clear = Button(this); clear.text = "清空日志"; clear.setTextColor(Color.parseColor("#0DA675")); clear.textSize = 12f
         clear.setOnClickListener { FreeProxy.clearLog(); refreshLog() }
         logCard.addView(clear)
         logText = TextView(this)
@@ -276,7 +276,7 @@ class MainActivity : Activity() {
 
     // ---- 自检：显式走 7078 代理链（URLConnection 不吃 VPN 系统代理） ----
     private fun runSelfTest() {
-        val gwBefore = FreeProxy.gatewayBytes
+        val gwBefore = FreeProxy.gatewayBytes.get()
         runOnUiThread { diagText.text = "正在通过免流代理请求 www.baidu.com:443 …" }
         try {
             val p = java.net.Socket("127.0.0.1", FreeProxy.HTTP_PORT)
@@ -288,7 +288,7 @@ class MainActivity : Activity() {
             val n = p.getInputStream().read(buf)
             val status = String(buf, 0, maxOf(n, 0), Charsets.ISO_8859_1).split("\r\n").firstOrNull() ?: ""
             Thread.sleep(800)
-            val gwDelta = FreeProxy.gatewayBytes - gwBefore
+            val gwDelta = FreeProxy.gatewayBytes.get() - gwBefore
             val msg = when {
                 status.contains(" 200") && gwDelta > 0 ->
                     "✅ 代理链路通：CONNECT 200 · 免流字节 +$gwDelta B（已走网关）"
@@ -306,8 +306,8 @@ class MainActivity : Activity() {
     // ---- 轮询刷新 ----
     private fun poll() {
         while (true) {
-            val gw = FreeProxy.gatewayBytes
-            val dir = FreeProxy.directBytes
+            val gw = FreeProxy.gatewayBytes.get()
+            val dir = FreeProxy.directBytes.get()
             val now = System.currentTimeMillis()
             val dt = if (lastAt > 0) (now - lastAt) / 1000.0 else 1.0
             val gwRate = if (lastAt > 0) (gw - lastGw) / dt else 0.0
