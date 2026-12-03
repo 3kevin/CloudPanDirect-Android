@@ -27,13 +27,15 @@ object FreeProxy {
     private val DIRECT = listOf("apple.com", "icloud.com", "mzstatic.com")
     private const val SKIP_MS = 60_000L
 
-    @Volatile var gatewayBytes = 0L
-    @Volatile var directBytes = 0L
     @Volatile var lanShare = false
     @Volatile var takeOverAll = true
     @Volatile var dropQuic = false
     @Volatile var running = false
     @Volatile var config: FreeConfig = FreeConfig.pan()
+
+    // 流量计数：多 pipe 线程并发累加，必须原子（移植 v98 的 connectionCount 修复）
+    val gatewayBytes = java.util.concurrent.atomic.AtomicLong(0)
+    val directBytes = java.util.concurrent.atomic.AtomicLong(0)
 
     @Volatile var protectSocket: ((java.net.Socket) -> Unit)? = null
     @Volatile var protectDatagramSocket: ((DatagramSocket) -> Unit)? = null
@@ -63,7 +65,7 @@ object FreeProxy {
 
     fun clearLog() = synchronized(logBuf) { logBuf.clear() }
 
-    fun resetTraffic() { gatewayBytes = 0; directBytes = 0 }
+    fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0) }
 
     private fun gwSkipped(host: String): Boolean {
         val until = skip[host] ?: return false
@@ -285,7 +287,7 @@ object FreeProxy {
             gw.getOutputStream().flush()
             gw.soTimeout = 0
             log("I", "SESSION http://$host$uri → HTTP网关 ${config.httpGateway}")
-            pipe(client, gw) { n -> gatewayBytes += n }
+            pipe(client, gw) { n -> gatewayBytes.addAndGet(n) }
         } catch (e: Exception) {
             try { gw.close() } catch (_: Exception) {}
             fallbackDirect(client, host, 80, uri, ver, headers, rest)
@@ -327,7 +329,7 @@ object FreeProxy {
                 client.getOutputStream().flush()
                 gw.soTimeout = 0
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
-                pipe(client, gw) { n -> gatewayBytes += n }
+                pipe(client, gw) { n -> gatewayBytes.addAndGet(n) }
                 return
             } catch (e: Exception) {
                 try { gw.close() } catch (_: Exception) {}
@@ -359,7 +361,7 @@ object FreeProxy {
                 up.getOutputStream().flush()
             }
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes += n }
+            pipe(client, up) { n -> directBytes.addAndGet(n) }
         } catch (_: Exception) { }
     }
 
@@ -375,7 +377,7 @@ object FreeProxy {
                 client.getOutputStream().flush()
             }
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes += n }
+            pipe(client, up) { n -> directBytes.addAndGet(n) }
         } catch (_: Exception) { }
     }
 
