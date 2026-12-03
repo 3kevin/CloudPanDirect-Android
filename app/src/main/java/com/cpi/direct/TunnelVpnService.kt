@@ -79,7 +79,7 @@ class TunnelVpnService : VpnService() {
         val fullTunnel = prefs.getBoolean("fullTunnel", false)
 
         val b = Builder()
-            .setSession(FreeProxy.config.name)
+            .setSession("联通直连 · ${if (FreeProxy.config.kind == "fraud") "反诈" else "云盘"}")
             .setMtu(1500)
             .addAddress("198.18.0.1", 32)
         if (fullTunnel) {
