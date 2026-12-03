@@ -75,21 +75,28 @@ class TunnelVpnService : VpnService() {
         if (tun != null) return
         FreeProxy.start(lan)
 
+        val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
+        val fullTunnel = prefs.getBoolean("fullTunnel", false)
+
         val b = Builder()
             .setSession(FreeProxy.config.name)
-            .setMtu(8500)
+            .setMtu(1500)
             .addAddress("198.18.0.1", 32)
-            .addRoute("0.0.0.0", 1)
-            .addRoute("128.0.0.0", 1)
-            .addDnsServer("119.29.29.29")
-        // 关键：把本 App 的 UID 排除出 VPN —— FreeProxy 的出站连接直接走物理网络，
-        // 不再依赖 protect()（此设备上 protect 不可用）。用反射避免编译期解析问题。
+        if (fullTunnel) {
+            // 全接管：所有 IPv4 流量进 tun（只处理 DNS，其余丢弃），免流范围最大但非 HTTP App 会断网
+            b.addRoute("0.0.0.0", 1)
+            b.addRoute("128.0.0.0", 1)
+            b.addDnsServer("119.29.29.29")
+        }
+        // v104 关键修复：用包名排除自身（公开 API，API 21+）。
+        // 旧代码用反射找 addDisallowedApplication(int uid) —— 这个重载根本不存在，
+        // 一律抛 NoSuchMethodException 后被吞掉；再加上本机 protect() 返回 false，
+        // 代理自己的出站连接被吸回 tun 丢弃 → 日志「直连失败」、整机没网。
         try {
-            val m = VpnService.Builder::class.java.getMethod("addDisallowedApplication", Int::class.javaPrimitiveType)
-            m.invoke(b, android.os.Process.myUid())
-            FreeProxy.log("I", "本 App UID 已排除出 VPN 路由（出站直连物理网络）")
+            b.addDisallowedApplication(packageName)
+            FreeProxy.log("I", "本 App（$packageName）已排除出 VPN 路由（出站走物理网络）")
         } catch (e: Exception) {
-            FreeProxy.log("E", "addDisallowedApplication 失败：${e.message}")
+            FreeProxy.log("E", "addDisallowedApplication 失败：${e.message}（出站只能依赖 protect()）")
         }
         // 系统级 HTTP 代理（API 29+）：App 的 HTTP/HTTPS 自动走 7078 免流代理
         try {
@@ -103,10 +110,14 @@ class TunnelVpnService : VpnService() {
             stopSelf(); return
         }
         tun = pfd
-        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd}")
+        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd} · MTU 1500")
+        FreeProxy.log("I", if (fullTunnel)
+            "模式：全接管（DNS 走 tun；非 HTTP/HTTPS 的流量会被丢弃）"
+        else
+            "模式：不断网（只下发系统代理，其余流量照常走物理网络）")
 
         startForeground()
-        startDnsRelay(pfd)
+        if (fullTunnel) startDnsRelay(pfd)
 
         // 自检
         thread {

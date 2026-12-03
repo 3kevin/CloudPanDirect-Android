@@ -171,6 +171,11 @@ class MainActivity : Activity() {
             "开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。",
             "lanShare", false) { applyAndRestart() })
         cfgCard.addView(makeSwitch(
+            "整机接管（关=不断网模式，推荐先关）",
+            "开：所有 IPv4 流量进隧道，只处理 DNS，其余丢弃 —— 免流靠系统代理，非 HTTP 的 App（微信、游戏、语音）会断网。\n" +
+            "关：VPN 只用来下发系统代理，其它流量照常走物理网络 —— 手机始终有网，代价是只有走系统代理的 App 能免流。",
+            "fullTunnel", false) { applyAndRestart() })
+        cfgCard.addView(makeSwitch(
             "代理范围：全部网页流量（关=仅规则域名）",
             "遵循 iOS RuleEngine：命中规则的域名走联通网关免流，未命中的 passthrough 直连（保持系统代理接收全部 HTTP/HTTPS，由代理按规则分流；网关连不上会自动回退直连）。",
             "takeOverAll", true) { applyAndRestart() })

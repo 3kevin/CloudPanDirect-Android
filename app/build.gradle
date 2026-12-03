@@ -8,8 +8,8 @@ android {
         applicationId "com.cpi.direct"
         minSdk 29
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.0.4"
     }
     buildTypes {
         release { minifyEnabled false }
@@ -22,5 +22,6 @@ android {
 }
 
 dependencies {
-    implementation files('libs/hev-socks5-tunnel.aar')
+    // v104：hev-socks5-tunnel 已彻底移除（v21 起用纯 Java 的 FreeProxy），这里不再打 AAR，
+    // 顺带把 APK 里四个 ABI 的 native 库减掉。
 }

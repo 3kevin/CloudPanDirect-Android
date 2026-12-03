@@ -95,16 +95,30 @@ object FreeProxy {
         }
     }
 
-    /** 出站 Socket：域名经 DnsKit 解析；connect 前尝试 protect；读超时 15s（握手期），管道前清零。 */
+    /** 出站 Socket：域名经 DnsKit 解析；connect 前尝试 protect；读超时 15s（握手期），管道前清零。
+     *  v104：IPv4 优先、逐个地址重试 —— 旧版只连第一个地址，拿到失效 A 记录或 IPv6 就整条会话失败。 */
     private fun newSocket(host: String, port: Int): Socket {
-        val addr = if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")))
-            InetAddress.getByName(host)
-        else resolveHost?.invoke(host) ?: InetAddress.getByName(host)
-        val s = Socket()
-        protectSocket?.invoke(s)
-        s.connect(InetSocketAddress(addr, port), 15000)
-        s.soTimeout = 15000
-        return s
+        val list: List<InetAddress> = if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+"))) {
+            listOf(InetAddress.getByName(host))
+        } else {
+            val one = resolveHost?.invoke(host)
+            if (one != null) listOf(one)
+            else InetAddress.getAllByName(host).sortedBy { if (it is java.net.Inet4Address) 0 else 1 }
+        }
+        var last: Exception? = null
+        for (addr in list) {
+            val s = Socket()
+            try {
+                protectSocket?.invoke(s)
+                s.connect(InetSocketAddress(addr, port), 8000)
+                s.soTimeout = 15000
+                return s
+            } catch (e: Exception) {
+                last = e
+                try { s.close() } catch (_: Exception) {}
+            }
+        }
+        throw last ?: java.net.ConnectException("无法连接 $host:$port")
     }
 
     private fun serve(port: Int, loopbackOnly: Boolean) {

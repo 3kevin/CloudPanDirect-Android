@@ -18,13 +18,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download hev-socks5-tunnel AAR
-        run: |
-          mkdir -p app/libs
-          curl -sL -o app/libs/hev-socks5-tunnel.aar \
-            https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar
-          ls -la app/libs/
-
       - name: Build debug APK
         run: |
           gradle --no-daemon -p . assembleDebug || \
