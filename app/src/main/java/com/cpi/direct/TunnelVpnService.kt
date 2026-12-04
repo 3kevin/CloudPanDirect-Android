@@ -34,9 +34,20 @@ class TunnelVpnService : VpnService() {
         }
         if (action == ACTION_SELFTEST) {
             FreeProxy.selfTest(deep = true)
-            return START_STICKY
+            return START_NOT_STICKY
         }
-        val kind = intent?.getStringExtra(EXTRA_KIND) ?: "pan"
+        // v109 关键修复：进程被系统回收后 sticky 重启会带 null intent —— 旧代码直接按「pan」重建隧道，
+        // 悄悄抢回 VPN 通道；用户之后开别的 VPN 会被顶掉，表现为"这台手机彻底没网"。
+        // 现在没有明确指令就不自己活过来，且全程 START_NOT_STICKY，不用时绝不驻留。
+        if (intent == null) {
+            if (FreeProxy.running) {
+                FreeProxy.log("I", "服务被系统重启但没有连接指令，按用户意图停止隧道")
+            }
+            stopAll()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val kind = intent.getStringExtra(EXTRA_KIND) ?: "pan"
         val suffix = intent?.getStringExtra(EXTRA_SUFFIX)
         val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
         val lan = prefs.getBoolean("lanShare", false)
@@ -72,7 +83,8 @@ class TunnelVpnService : VpnService() {
         FreeProxy.resolveHost = { host -> DnsKit.resolve(host) }
 
         startTunnel(lan)
-        return START_STICKY
+        // v109：不用 START_STICKY —— 用户明确停了就是停了，系统回收后也不许自动重建隧道。
+        return START_NOT_STICKY
     }
 
     private fun startTunnel(lan: Boolean) {
