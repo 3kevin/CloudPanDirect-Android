@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private lateinit var baiduSwitch: Switch
     private lateinit var gwText: TextView
     private lateinit var allowText: TextView
+    private lateinit var ruleTitle: TextView
+    private lateinit var ruleBody: TextView
+    private lateinit var diagStatus: TextView
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
@@ -61,7 +64,9 @@ class MainActivity : Activity() {
 
     private fun sectionLabel(t: String): TextView {
         val v = TextView(this)
-        v.text = t; v.textSize = 13f; v.setTextColor(Color.GRAY)
+        v.text = t; v.textSize = 12f
+        v.setTextColor(Color.parseColor("#0DA675"))
+        v.setTypeface(null, android.graphics.Typeface.BOLD)
         v.setPadding(0, dp(4), 0, dp(6))
         return v
     }
@@ -187,10 +192,12 @@ class MainActivity : Activity() {
             } else if (activeKind == "baidu") stopTunnel()
         }
 
-        // 生效规则卡
+        // 生效规则卡（v111：标题与内容按当前方案动态刷新）
         val ruleCard = newCard()
-        ruleCard.addView(sectionLabel("生效规则（4 条）"))
-        ruleCard.addView(bodyText("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关（HTTP 走 153.3.236.22 改写，HTTPS 走网关池 CONNECT）\n其余 → passthrough 直连"))
+        ruleTitle = sectionLabel("生效规则")
+        ruleBody = bodyText("")
+        ruleCard.addView(ruleTitle)
+        ruleCard.addView(ruleBody)
         addCard(ruleCard)
 
         // 网关卡（v110）：当前方案的网关池 + 逐个 TCP 握手测延迟
@@ -302,7 +309,10 @@ class MainActivity : Activity() {
 
         // 诊断卡
         val diagCard = newCard()
-        diagCard.addView(sectionLabel("诊断"))
+        diagCard.addView(sectionLabel("运行诊断"))
+        diagStatus = TextView(this); diagStatus.textSize = 12f
+        diagStatus.setTextColor(Color.parseColor("#3A3A3C"))
+        diagCard.addView(diagStatus)
         val selfBtn = Button(this); selfBtn.text = "自检：请求是否走了代理"; selfBtn.textSize = 13f
         selfBtn.setOnClickListener { thread { runSelfTest() } }
         diagCard.addView(selfBtn)
@@ -458,6 +468,31 @@ class MainActivity : Activity() {
         } + "\n（延迟低的会排在选路前面）"
         val allow = FreeProxy.allowlist()
         allowText.text = if (allow.isEmpty()) "（空：网关 403 会自动收录）" else allow.joinToString("\n")
+        runOnUiThread {
+            val kind = activeKind ?: FreeProxy.config.kind
+            val schemeName = when (kind) {
+                "fraud" -> "反诈直连"; "baidu" -> "百度直连"; else -> "云盘直连"
+            }
+            ruleTitle.text = "生效规则（${FreeProxy.config.matchHosts.size} 条）· $schemeName"
+            ruleBody.text = FreeProxy.config.matchHosts.joinToString("、") +
+                " → 走免流网关（HTTP 走 ${FreeProxy.config.httpGateway} 改写，HTTPS 走网关池 CONNECT）\n其余 → " +
+                if (FreeProxy.scopeMatchedOnly) "直接拒绝（代理范围=仅规则域名）" else "passthrough 直连"
+            val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
+            val full = prefs.getBoolean("fullTunnel", false)
+            val okGw = lat.count { it.value in 1..60000 }
+            diagStatus.text = buildString {
+                append("方案：$schemeName\n")
+                append("隧道：${if (FreeProxy.running) "运行中" else "未运行"}\n")
+                append("模式：${if (full) "整机接管（tun2socks）" else "不断网（只下发系统代理）"}\n")
+                append("代理范围：${if (FreeProxy.scopeMatchedOnly) "仅规则域名" else "全部网页流量"}\n")
+                append("DNS：${FreeProxy.config.dns}\n")
+                append("网关：${FreeProxy.config.gateways.size} 个")
+                append(if (okGw > 0) "（测过可用 $okGw）" else "（未测延迟）")
+                append("\n直连名单：${FreeProxy.allowlist().size} 条\n")
+                append("免流 / 计费：${fmtB(FreeProxy.gatewayBytes.get())} / ${fmtB(FreeProxy.directBytes.get())}\n")
+                append("版本：1.1.1")
+            }
+        }
     }
 
     private fun fmtB(b: Long): String =
