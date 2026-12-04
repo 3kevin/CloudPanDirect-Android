@@ -35,8 +35,14 @@ jobs:
           gradle --no-daemon -p . assembleDebug || \
           (gradle wrapper --gradle-version 8.7 && ./gradlew --no-daemon -p . assembleDebug)
 
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/联通直连-android-1.0.7.apk"
+          ls -l dist/
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: CloudPanDirect-Android-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: 联通直连-android
+          path: dist/*.apk
