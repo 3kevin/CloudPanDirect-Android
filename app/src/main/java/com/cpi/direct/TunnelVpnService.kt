@@ -108,53 +108,73 @@ class TunnelVpnService : VpnService() {
         val prefs = getSharedPreferences("cfg", MODE_PRIVATE)
         val fullTunnel = prefs.getBoolean("fullTunnel", false)
 
+        var pfd = buildTunnel(withRoutes = fullTunnel) ?: run {
+            FreeProxy.log("E", "establish() 返回 null —— VPN 接口建立失败")
+            stopSelf(); return
+        }
+        tun = pfd
+        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd} · MTU 1500")
+
+        startForeground()
+
+        if (fullTunnel) {
+            val hevOk = HevTunnel.start(this, pfd.fd, 1500)
+            if (!hevOk) {
+                // v112：整机接管必须有 tun2socks 接住流量。起不来还留着默认路由 = 整机断网，
+                // 所以这里直接撤掉路由重建一张「只管系统代理」的 tun，保证手机永远有网。
+                FreeProxy.log("E", "hev tun2socks 起不来 —— 自动降级为「不断网」模式（撤掉默认路由）")
+                try { pfd.close() } catch (_: Exception) {}
+                tun = null
+                pfd = buildTunnel(withRoutes = false) ?: run {
+                    FreeProxy.log("E", "降级重建 tun 失败，停止隧道")
+                    stopSelf(); return
+                }
+                tun = pfd
+                FreeProxy.log("I", "已降级：模式=不断网（tun 无默认路由，仍走系统代理）")
+            } else {
+                FreeProxy.log("I", "模式：整机接管（tun2socks → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT}）")
+            }
+        } else {
+            FreeProxy.log("I", "模式：不断网（只下发系统代理，其余流量照常走物理网络）")
+        }
+
+        // 自检（1=DNS 2=直连 3=本地代理 4=逐个网关握手）
+        FreeProxy.selfTest(deep = false)
+    }
+
+    /** v112：建 tun。withRoutes=true 才接管全部流量；降级时用 false 保证手机不断网。 */
+    private fun buildTunnel(withRoutes: Boolean): ParcelFileDescriptor? {
         val b = Builder()
-            .setSession("联通直连 · ${if (FreeProxy.config.kind == "fraud") "反诈" else "云盘"}")
+            .setSession("联通直连 · ${when (FreeProxy.config.kind) {
+                "fraud" -> "反诈"; "baidu" -> "百度"; else -> "云盘"
+            }}")
             .setMtu(1500)
             .addAddress("198.18.0.1", 32)
-        if (fullTunnel) {
-            // 全接管：所有 IPv4 流量进 tun（只处理 DNS，其余丢弃），免流范围最大但非 HTTP App 会断网
+        if (withRoutes) {
             b.addRoute("0.0.0.0", 1)
             b.addRoute("128.0.0.0", 1)
             b.addDnsServer("119.29.29.29")
         }
-        // v104 关键修复：用包名排除自身（公开 API，API 21+）。
-        // 旧代码用反射找 addDisallowedApplication(int uid) —— 这个重载根本不存在，
-        // 一律抛 NoSuchMethodException 后被吞掉；再加上本机 protect() 返回 false，
-        // 代理自己的出站连接被吸回 tun 丢弃 → 日志「直连失败」、整机没网。
+        // v104：用包名排除自身（公开 API）。旧代码反射找 addDisallowedApplication(int)，
+        // 该重载不存在 → 静默失败 → 代理出站被吸进 tun 丢弃 → 全部「直连失败」、整机断网。
         try {
             b.addDisallowedApplication(packageName)
             FreeProxy.log("I", "本 App（$packageName）已排除出 VPN 路由（出站走物理网络）")
         } catch (e: Exception) {
             FreeProxy.log("E", "addDisallowedApplication 失败：${e.message}（出站只能依赖 protect()）")
         }
-        // 系统级 HTTP 代理（API 29+）：App 的 HTTP/HTTPS 自动走 7078 免流代理
         try {
             b.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", FreeProxy.HTTP_PORT))
             FreeProxy.log("I", "系统 HTTP 代理已下发 → 127.0.0.1:${FreeProxy.HTTP_PORT}")
         } catch (e: Exception) {
             FreeProxy.log("E", "setHttpProxy 失败：${e.message}")
         }
-        val pfd = b.establish() ?: run {
-            FreeProxy.log("E", "establish() 返回 null —— VPN 接口建立失败")
-            stopSelf(); return
+        return try {
+            b.establish()
+        } catch (e: Exception) {
+            FreeProxy.log("E", "establish() 异常：${e.message}")
+            null
         }
-        tun = pfd
-        FreeProxy.log("I", "tun 接口已建立 fd=${pfd.fd} · MTU 1500")
-        FreeProxy.log("I", if (fullTunnel)
-            "模式：全接管（DNS 走 tun；非 HTTP/HTTPS 的流量会被丢弃）"
-        else
-            "模式：不断网（只下发系统代理，其余流量照常走物理网络）")
-
-        startForeground()
-        if (fullTunnel) {
-            // v106：整机接管 = tun2socks。hev 失败才退化成「只处理 DNS」（非代理 App 会断网）。
-            val hevOk = HevTunnel.start(this, pfd.fd, 1500)
-            if (!hevOk) startDnsRelay(pfd)
-        }
-
-        // 自检（1=DNS 2=直连 3=本地代理 4=逐个网关握手）
-        FreeProxy.selfTest(deep = false)
     }
 
     /** tun DNS 转发线程：只处理 UDP dst=53，其余包丢弃。 */
