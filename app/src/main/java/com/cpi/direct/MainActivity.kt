@@ -22,15 +22,15 @@ class MainActivity : Activity() {
 
     private lateinit var page: LinearLayout
     private lateinit var statusLabel: TextView
-    private lateinit var panDot: TextView
-    private lateinit var fraudDot: TextView
-    private lateinit var panSwitch: Switch
-    private lateinit var fraudSwitch: Switch
+    private lateinit var segPan: TextView
+    private lateinit var segFraud: TextView
+    private lateinit var segBaidu: TextView
+    private lateinit var schemeDesc: TextView
+    private lateinit var barStatus: TextView
+    private lateinit var actionBtn: Button
     private lateinit var trafficText: TextView
     private lateinit var logText: TextView
     private lateinit var diagText: TextView
-    private lateinit var baiduDot: TextView
-    private lateinit var baiduSwitch: Switch
     private lateinit var gwText: TextView
     private lateinit var allowText: TextView
     private lateinit var ruleTitle: TextView
@@ -86,8 +86,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 首次启动时把内置默认配置落盘，供配置编辑页读写
-        for ((kind, def) in listOf("pan" to FreeConfig.defaultJSON("pan"), "fraud" to FreeConfig.defaultJSON("fraud"))) {
-            val f = File(filesDir, if (kind == "fraud") "fraud-svpn.json" else "svpn.json")
+        for ((kind, def) in listOf(
+            "pan" to FreeConfig.defaultJSON("pan"),
+            "fraud" to FreeConfig.defaultJSON("fraud"),
+            "baidu" to FreeConfig.defaultJSON("baidu")
+        )) {
+            val f = File(filesDir, when (kind) {
+                "fraud" -> "fraud-svpn.json"; "baidu" -> "baidu-svpn.json"; else -> "svpn.json"
+            })
             if (!f.exists()) f.writeText(def)
         }
 
@@ -97,7 +103,11 @@ class MainActivity : Activity() {
         page.orientation = LinearLayout.VERTICAL
         page.setPadding(dp(16), dp(16), dp(16), dp(24))
         scroll.addView(page)
-        setContentView(scroll)
+        // v113：iOS 式结构 —— 内容区 + 底部常驻操作条
+        val root = LinearLayout(this); root.orientation = LinearLayout.VERTICAL
+        root.addView(scroll, LinearLayout.LayoutParams(0, 0, 1f))
+        root.addView(buildBottomBar())
+        setContentView(root)
 
         val title = TextView(this)
         title.text = "联通直连"; title.textSize = 20f; title.gravity = Gravity.CENTER
@@ -117,80 +127,27 @@ class MainActivity : Activity() {
         statusLabel = TextView(this)
         statusLabel.textSize = 13f; statusLabel.setTextColor(Color.parseColor("#8E8E93")); statusLabel.text = "隧道未运行"
         statusCard.addView(statusLabel)
-        statusCard.addView(sectionLabel("状态"))
-        val panRow = LinearLayout(this); panRow.orientation = LinearLayout.HORIZONTAL
-        panRow.gravity = Gravity.CENTER_VERTICAL
-        panDot = TextView(this); panDot.text = "●"; panDot.textSize = 12f
-        panDot.setTextColor(Color.parseColor("#8E8E93")); panDot.setPadding(0, 0, dp(8), 0)
-        panRow.addView(panDot)
-        val panCol = LinearLayout(this); panCol.orientation = LinearLayout.VERTICAL
-        val panName = TextView(this); panName.text = "云盘直连"; panName.textSize = 16f; panName.setTextColor(Color.WHITE)
-        val panSub = TextView(this)
-        panSub.text = "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关"
-        panSub.textSize = 11f; panSub.setTextColor(Color.parseColor("#8E8E93"))
-        panCol.addView(panName); panCol.addView(panSub)
-        panRow.addView(panCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        panSwitch = Switch(this)
-        panRow.addView(panSwitch)
-        statusCard.addView(panRow)
-        val fraudRow = LinearLayout(this); fraudRow.orientation = LinearLayout.HORIZONTAL
-        fraudRow.gravity = Gravity.CENTER_VERTICAL
-        fraudDot = TextView(this); fraudDot.text = "●"; fraudDot.textSize = 12f
-        fraudDot.setTextColor(Color.parseColor("#8E8E93")); fraudDot.setPadding(0, 0, dp(8), 0)
-        fraudRow.addView(fraudDot)
-        val fraudCol = LinearLayout(this); fraudCol.orientation = LinearLayout.VERTICAL
-        val fraudName = TextView(this); fraudName.text = "反诈直连"; fraudName.textSize = 16f; fraudName.setTextColor(Color.WHITE)
-        val fraudSub = TextView(this)
-        fraudSub.text = "配置 fraud-svpn.json · 后缀 dm.wo.com.cn · 五个联通网关"
-        fraudSub.textSize = 11f; fraudSub.setTextColor(Color.parseColor("#8E8E93"))
-        fraudCol.addView(fraudName); fraudCol.addView(fraudSub)
-        fraudRow.addView(fraudCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        fraudSwitch = Switch(this)
-        fraudRow.addView(fraudSwitch)
-        statusCard.addView(fraudRow)
-        // v110：第三条隧道 —— 百度直连
-        val baiduRow = LinearLayout(this); baiduRow.orientation = LinearLayout.HORIZONTAL
-        baiduRow.gravity = Gravity.CENTER_VERTICAL
-        baiduDot = TextView(this); baiduDot.text = "●"; baiduDot.textSize = 12f
-        baiduDot.setTextColor(Color.parseColor("#8E8E93")); baiduDot.setPadding(0, 0, dp(8), 0)
-        baiduRow.addView(baiduDot)
-        val baiduCol = LinearLayout(this); baiduCol.orientation = LinearLayout.VERTICAL
-        val baiduName = TextView(this); baiduName.text = "百度直连"; baiduName.textSize = 16f; baiduName.setTextColor(Color.WHITE)
-        val baiduSub = TextView(this)
-        baiduSub.text = "配置 baidu-svpn.json · 后缀 cloudnproxy.baidu.com · 百度域名A/B"
-        baiduSub.textSize = 11f; baiduSub.setTextColor(Color.parseColor("#8E8E93"))
-        baiduCol.addView(baiduName); baiduCol.addView(baiduSub)
-        baiduRow.addView(baiduCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        baiduSwitch = Switch(this)
-        baiduRow.addView(baiduSwitch)
-        statusCard.addView(baiduRow)
+        statusCard.addView(sectionLabel("方案（点选即连）"))
+        val segRow = LinearLayout(this); segRow.orientation = LinearLayout.HORIZONTAL
+        segPan = segItem("云盘"); segFraud = segItem("反诈"); segBaidu = segItem("百度")
+        segRow.addView(segPan, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        segRow.addView(segFraud, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        segRow.addView(segBaidu, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        statusCard.addView(segRow)
+        schemeDesc = TextView(this); schemeDesc.textSize = 11f
+        schemeDesc.setTextColor(Color.parseColor("#8E8E93")); schemeDesc.setPadding(0, dp(6), 0, 0)
+        statusCard.addView(schemeDesc)
         addCard(statusCard)
+        styleSegments("pan"); updateSchemeDesc("pan")
 
-        // 开关监听（带抑制守卫）
-        panSwitch.setOnCheckedChangeListener { _, checked ->
-            if (suppressSwitch) return@setOnCheckedChangeListener
-            if (checked) {
-                fraudSwitch.isChecked = false
-                baiduSwitch.isChecked = false
-                startTunnelFor("pan", null)
-            } else if (activeKind == "pan") stopTunnel()
-        }
-        fraudSwitch.setOnCheckedChangeListener { _, checked ->
-            if (suppressSwitch) return@setOnCheckedChangeListener
-            if (checked) {
-                panSwitch.isChecked = false
-                baiduSwitch.isChecked = false
-                startTunnelFor("fraud", null)
-            } else if (activeKind == "fraud") stopTunnel()
-        }
-        baiduSwitch.setOnCheckedChangeListener { _, checked ->
-            if (suppressSwitch) return@setOnCheckedChangeListener
-            if (checked) {
-                panSwitch.isChecked = false
-                fraudSwitch.isChecked = false
-                startTunnelFor("baidu", null)
-            } else if (activeKind == "baidu") stopTunnel()
-        }
+        segPan.setOnClickListener { selectScheme("pan") }
+        segFraud.setOnClickListener { selectScheme("fraud") }
+        segBaidu.setOnClickListener { selectScheme("baidu") }
+
+        // v113：分段选择 = 直接连对应隧道
+        segPan.setOnClickListener { selectScheme("pan") }
+        segFraud.setOnClickListener { selectScheme("fraud") }
+        segBaidu.setOnClickListener { selectScheme("baidu") }
 
         // 生效规则卡（v111：标题与内容按当前方案动态刷新）
         val ruleCard = newCard()
@@ -350,6 +307,56 @@ class MainActivity : Activity() {
         return col
     }
 
+    // ---- v113：iOS 式分段选择与底部操作条 ----
+    private fun segItem(t: String): TextView {
+        val v = TextView(this)
+        v.text = t; v.textSize = 15f; v.gravity = Gravity.CENTER
+        v.setPadding(0, dp(10), 0, dp(10))
+        return v
+    }
+
+    private fun styleSegments(active: String?) {
+        val on = Color.parseColor("#34C759"); val off = Color.parseColor("#1C2129")
+        fun style(v: TextView, sel: Boolean) {
+            v.setBackgroundColor(if (sel) on else off)
+            v.setTextColor(if (sel) Color.BLACK else Color.WHITE)
+        }
+        style(segPan, active == "pan"); style(segFraud, active == "fraud"); style(segBaidu, active == "baidu")
+    }
+
+    private fun updateSchemeDesc(kind: String) {
+        schemeDesc.text = when (kind) {
+            "fraud" -> "配置 fraud-svpn.json · 后缀 dm.wo.com.cn · 五个联通网关"
+            "baidu" -> "配置 baidu-svpn.json · 后缀 cloudnproxy.baidu.com · 百度域名A/B"
+            else -> "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关"
+        }
+    }
+
+    private fun selectScheme(kind: String) {
+        styleSegments(kind); updateSchemeDesc(kind)
+        startTunnelFor(kind, null)
+    }
+
+    private fun buildBottomBar(): View {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(16), dp(10), dp(16), dp(10))
+        bar.setBackgroundColor(Color.parseColor("#171B22"))
+        barStatus = TextView(this)
+        barStatus.text = "点上方按钮开始免流"; barStatus.textSize = 13f
+        barStatus.setTextColor(Color.WHITE)
+        bar.addView(barStatus, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        actionBtn = Button(this)
+        actionBtn.text = "开始免流"; actionBtn.textSize = 14f
+        actionBtn.setTextColor(Color.BLACK)
+        actionBtn.setOnClickListener {
+            if (FreeProxy.running) stopTunnel() else startTunnelFor(activeKind ?: "pan", null)
+        }
+        bar.addView(actionBtn)
+        return bar
+    }
+
     // ---- 隧道控制 ----
     private fun launchTunnel(kind: String, suffix: String?) {
         activeKind = kind
@@ -357,7 +364,7 @@ class MainActivity : Activity() {
             .putExtra(TunnelVpnService.EXTRA_KIND, kind)
             .putExtra(TunnelVpnService.EXTRA_SUFFIX, suffix)
         startService(i)
-        Toast.makeText(this, "已启动：${if (kind == "pan") "云盘直连" else "反诈直连"}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已启动：${when (kind) { "fraud" -> "反诈直连"; "baidu" -> "百度直连"; else -> "云盘直连" }}", Toast.LENGTH_SHORT).show()
     }
 
     private fun stopTunnel() {
@@ -437,12 +444,9 @@ class MainActivity : Activity() {
                 statusLabel.text = if (running)
                     "● 隧道运行中：${FreeProxy.config.name}　热点共享：${if (FreeProxy.lanShare) "开" else "关"}"
                 else "隧道未运行"
-                setCheckedSafe(panSwitch, running && active == "pan")
-                setCheckedSafe(fraudSwitch, running && active == "fraud")
-                panDot.setTextColor(
-                    if (running && active == "pan") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
-                fraudDot.setTextColor(
-                    if (running && active == "fraud") Color.parseColor("#34C759") else Color.parseColor("#8E8E93"))
+                styleSegments(if (running) active else null)
+                barStatus.text = if (running) "隧道运行中 · ${FreeProxy.config.name}" else "点上方方案开始免流"
+                actionBtn.text = if (running) "停止" else "开始免流"
                 trafficText.text =
                     "当前免流 ${fmtRate(gwRate)}　当前计费 ${fmtRate(dirRate)}\n\n" +
                     "免流（走网关）　${fmtB(gw)}\n" +
