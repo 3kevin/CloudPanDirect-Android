@@ -19,7 +19,11 @@ class ConfigEditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         kind = intent?.getStringExtra("kind") ?: "pan"
-        val fileName = if (kind == "fraud") "fraud-svpn.json" else "svpn.json"
+        val fileName = when (kind) {
+        "fraud" -> "fraud-svpn.json"
+        "baidu" -> "baidu-svpn.json"
+        else -> "svpn.json"
+    }
         val file = File(filesDir, fileName)
         if (!file.exists()) {
             file.writeText(FreeConfig.defaultJSON(kind))
@@ -31,7 +35,7 @@ class ConfigEditorActivity : Activity() {
         root.setPadding(pad, pad, pad, pad)
 
         val title = TextView(this)
-        title.text = "编辑${if (kind == "fraud") "反诈" else "云盘"}配置（$fileName）"
+        title.text = "编辑${when (kind) { "fraud" -> "反诈"; "baidu" -> "百度"; else -> "云盘" }}配置（$fileName）"
         title.textSize = 16f
         title.setTextColor(Color.BLACK)
         title.setPadding(0, 0, 0, pad / 2)

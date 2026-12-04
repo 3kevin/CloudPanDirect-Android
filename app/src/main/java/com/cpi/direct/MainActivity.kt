@@ -65,7 +65,7 @@ class MainActivity : Activity() {
     private fun sectionLabel(t: String): TextView {
         val v = TextView(this)
         v.text = t; v.textSize = 12f
-        v.setTextColor(Color.parseColor("#0DA675"))
+        v.setTextColor(Color.parseColor("#34C759"))
         v.setTypeface(null, android.graphics.Typeface.BOLD)
         v.setPadding(0, dp(4), 0, dp(6))
         return v
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
 
     private fun bodyText(t: String): TextView {
         val v = TextView(this)
-        v.text = t; v.textSize = 12f; v.setTextColor(Color.parseColor("#555555"))
+        v.text = t; v.textSize = 12f; v.setTextColor(Color.parseColor("#C7C7CC"))
         return v
     }
 
@@ -92,7 +92,7 @@ class MainActivity : Activity() {
         }
 
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Color.parseColor("#F2F2F7"))
+        scroll.setBackgroundColor(Color.parseColor("#0E1116"))
         page = LinearLayout(this)
         page.orientation = LinearLayout.VERTICAL
         page.setPadding(dp(16), dp(16), dp(16), dp(24))
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
 
         val title = TextView(this)
         title.text = "联通直连"; title.textSize = 20f; title.gravity = Gravity.CENTER
-        title.setPadding(0, dp(8), 0, dp(2)); title.setTextColor(Color.BLACK)
+        title.setPadding(0, dp(8), 0, dp(2)); title.setTextColor(Color.WHITE)
         page.addView(title)
 
         val ver = TextView(this)
@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         // 状态卡
         val statusCard = newCard()
         statusLabel = TextView(this)
-        statusLabel.textSize = 13f; statusLabel.setTextColor(Color.GRAY); statusLabel.text = "隧道未运行"
+        statusLabel.textSize = 13f; statusLabel.setTextColor(Color.parseColor("#8E8E93")); statusLabel.text = "隧道未运行"
         statusCard.addView(statusLabel)
         statusCard.addView(sectionLabel("状态"))
         val panRow = LinearLayout(this); panRow.orientation = LinearLayout.HORIZONTAL
@@ -124,10 +124,10 @@ class MainActivity : Activity() {
         panDot.setTextColor(Color.parseColor("#8E8E93")); panDot.setPadding(0, 0, dp(8), 0)
         panRow.addView(panDot)
         val panCol = LinearLayout(this); panCol.orientation = LinearLayout.VERTICAL
-        val panName = TextView(this); panName.text = "云盘直连"; panName.textSize = 16f; panName.setTextColor(Color.BLACK)
+        val panName = TextView(this); panName.text = "云盘直连"; panName.textSize = 16f; panName.setTextColor(Color.WHITE)
         val panSub = TextView(this)
         panSub.text = "配置 svpn.json · 后缀 hydownload.pan.wo.cn · 云盘官方 + 五个联通网关"
-        panSub.textSize = 11f; panSub.setTextColor(Color.GRAY)
+        panSub.textSize = 11f; panSub.setTextColor(Color.parseColor("#8E8E93"))
         panCol.addView(panName); panCol.addView(panSub)
         panRow.addView(panCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         panSwitch = Switch(this)
@@ -139,10 +139,10 @@ class MainActivity : Activity() {
         fraudDot.setTextColor(Color.parseColor("#8E8E93")); fraudDot.setPadding(0, 0, dp(8), 0)
         fraudRow.addView(fraudDot)
         val fraudCol = LinearLayout(this); fraudCol.orientation = LinearLayout.VERTICAL
-        val fraudName = TextView(this); fraudName.text = "反诈直连"; fraudName.textSize = 16f; fraudName.setTextColor(Color.BLACK)
+        val fraudName = TextView(this); fraudName.text = "反诈直连"; fraudName.textSize = 16f; fraudName.setTextColor(Color.WHITE)
         val fraudSub = TextView(this)
         fraudSub.text = "配置 fraud-svpn.json · 后缀 dm.wo.com.cn · 五个联通网关"
-        fraudSub.textSize = 11f; fraudSub.setTextColor(Color.GRAY)
+        fraudSub.textSize = 11f; fraudSub.setTextColor(Color.parseColor("#8E8E93"))
         fraudCol.addView(fraudName); fraudCol.addView(fraudSub)
         fraudRow.addView(fraudCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         fraudSwitch = Switch(this)
@@ -155,10 +155,10 @@ class MainActivity : Activity() {
         baiduDot.setTextColor(Color.parseColor("#8E8E93")); baiduDot.setPadding(0, 0, dp(8), 0)
         baiduRow.addView(baiduDot)
         val baiduCol = LinearLayout(this); baiduCol.orientation = LinearLayout.VERTICAL
-        val baiduName = TextView(this); baiduName.text = "百度直连"; baiduName.textSize = 16f; baiduName.setTextColor(Color.BLACK)
+        val baiduName = TextView(this); baiduName.text = "百度直连"; baiduName.textSize = 16f; baiduName.setTextColor(Color.WHITE)
         val baiduSub = TextView(this)
         baiduSub.text = "配置 baidu-svpn.json · 后缀 cloudnproxy.baidu.com · 百度域名A/B"
-        baiduSub.textSize = 11f; baiduSub.setTextColor(Color.GRAY)
+        baiduSub.textSize = 11f; baiduSub.setTextColor(Color.parseColor("#8E8E93"))
         baiduCol.addView(baiduName); baiduCol.addView(baiduSub)
         baiduRow.addView(baiduCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         baiduSwitch = Switch(this)
@@ -203,7 +203,7 @@ class MainActivity : Activity() {
         // 网关卡（v110）：当前方案的网关池 + 逐个 TCP 握手测延迟
         val gwCard = newCard()
         gwCard.addView(sectionLabel("网关（当前方案）"))
-        gwText = TextView(this); gwText.textSize = 12f; gwText.setTextColor(Color.DKGRAY)
+        gwText = TextView(this); gwText.textSize = 12f; gwText.setTextColor(Color.parseColor("#C7C7CC"))
         gwCard.addView(gwText)
         val measureBtn = Button(this); measureBtn.text = "测延迟"; measureBtn.textSize = 13f
         measureBtn.setOnClickListener {
@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         // 直连名单卡（v110）：按方案独立，网关 403 自动收录
         val allowCard = newCard()
         allowCard.addView(sectionLabel("域名直连名单"))
-        allowText = TextView(this); allowText.textSize = 12f; allowText.setTextColor(Color.DKGRAY)
+        allowText = TextView(this); allowText.textSize = 12f; allowText.setTextColor(Color.parseColor("#C7C7CC"))
         allowCard.addView(allowText)
         val allowInput = EditText(this)
         allowInput.hint = "例如 bcebos.com（子域名自动包含）"; allowInput.textSize = 13f
@@ -266,6 +266,9 @@ class MainActivity : Activity() {
         val editFraud = Button(this); editFraud.text = "编辑反诈配置（fraud-svpn.json）"; editFraud.textSize = 13f
         editFraud.setOnClickListener { startActivity(ConfigEditorActivity.intent(this, "fraud")) }
         cfgCard.addView(editFraud)
+        val editBaidu = Button(this); editBaidu.text = "编辑百度配置（baidu-svpn.json）"; editBaidu.textSize = 13f
+        editBaidu.setOnClickListener { startActivity(ConfigEditorActivity.intent(this, "baidu")) }
+        cfgCard.addView(editBaidu)
         addCard(cfgCard)
 
         // 本次流量卡
@@ -278,17 +281,17 @@ class MainActivity : Activity() {
         // 日志卡
         val logCard = newCard()
         logCard.addView(sectionLabel("代理日志（最近 15 条）"))
-        val clear = Button(this); clear.text = "清空日志"; clear.setTextColor(Color.parseColor("#0DA675")); clear.textSize = 12f
+        val clear = Button(this); clear.text = "清空日志"; clear.setTextColor(Color.parseColor("#34C759")); clear.textSize = 12f
         clear.setOnClickListener { FreeProxy.clearLog(); refreshLog() }
         logCard.addView(clear)
-        val selfTest = Button(this); selfTest.text = "自检（DNS/直连/代理/网关）"; selfTest.setTextColor(Color.parseColor("#0DA675")); selfTest.textSize = 12f
+        val selfTest = Button(this); selfTest.text = "自检（DNS/直连/代理/网关）"; selfTest.setTextColor(Color.parseColor("#34C759")); selfTest.textSize = 12f
         selfTest.setOnClickListener {
             startService(Intent(this, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_SELFTEST))
             android.widget.Toast.makeText(this, "自检已触发，3 秒后看日志", android.widget.Toast.LENGTH_SHORT).show()
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshLog() }, 3500)
         }
         logCard.addView(selfTest)
-        val exportBtn = Button(this); exportBtn.text = "导出日志到文件"; exportBtn.setTextColor(Color.parseColor("#0DA675")); exportBtn.textSize = 12f
+        val exportBtn = Button(this); exportBtn.text = "导出日志到文件"; exportBtn.setTextColor(Color.parseColor("#34C759")); exportBtn.textSize = 12f
         exportBtn.setOnClickListener {
             try {
                 val dir = getExternalFilesDir(null) ?: filesDir
@@ -301,8 +304,8 @@ class MainActivity : Activity() {
         }
         logCard.addView(exportBtn)
         logText = TextView(this)
-        logText.textSize = 11f; logText.setTextColor(Color.parseColor("#333333"))
-        logText.setBackgroundColor(Color.parseColor("#F6F6F6"))
+        logText.textSize = 11f; logText.setTextColor(Color.parseColor("#D1D1D6"))
+        logText.setBackgroundColor(Color.parseColor("#10141A"))
         logText.setPadding(dp(8), dp(8), dp(8), dp(8))
         logCard.addView(logText)
         addCard(logCard)
@@ -311,7 +314,7 @@ class MainActivity : Activity() {
         val diagCard = newCard()
         diagCard.addView(sectionLabel("运行诊断"))
         diagStatus = TextView(this); diagStatus.textSize = 12f
-        diagStatus.setTextColor(Color.parseColor("#3A3A3C"))
+        diagStatus.setTextColor(Color.parseColor("#C7C7CC"))
         diagCard.addView(diagStatus)
         val selfBtn = Button(this); selfBtn.text = "自检：请求是否走了代理"; selfBtn.textSize = 13f
         selfBtn.setOnClickListener { thread { runSelfTest() } }
@@ -342,7 +345,7 @@ class MainActivity : Activity() {
             onChange(checked)
         }
         val dv = TextView(this)
-        dv.text = desc; dv.textSize = 11f; dv.setTextColor(Color.GRAY)
+        dv.text = desc; dv.textSize = 11f; dv.setTextColor(Color.parseColor("#8E8E93"))
         col.addView(sw); col.addView(dv)
         return col
     }
