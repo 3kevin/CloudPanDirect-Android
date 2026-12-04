@@ -68,8 +68,8 @@ object FreeProxy {
     fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0) }
 
     /** v105：四步自检，把「到底断在哪」直接写进日志。
-     *  1=DNS 2=直连出网 3=本地代理端口 4=网关 CONNECT 握手 */
-    fun selfTest() {
+     *  1=DNS 2=直连出网 3=本地代理端口 4=网关 CONNECT 握手（deep=true 时逐个网关试） */
+    fun selfTest(deep: Boolean = false) {
         thread(name = "selftest") {
             try { Thread.sleep(800) } catch (_: InterruptedException) {}
             log("I", "自检开始（1=DNS 2=直连 3=本地代理 4=网关握手）")
@@ -91,23 +91,29 @@ object FreeProxy {
                 log("E", "自检3 本地代理 127.0.0.1:$HTTP_PORT ✘ ${e.message}")
             }
             val host = config.matchHosts.firstOrNull()
-            val ep = config.gateways.firstOrNull()
-            if (host != null && ep != null) {
-                try {
-                    val gw = Socket(); protectSocket?.invoke(gw)
-                    gw.connect(InetSocketAddress(InetAddress.getByName(ep.host), 443), 6000)
-                    gw.soTimeout = 6000
-                    val req = "CONNECT $host:443@${config.pathHost} HTTP/1.1\r\nHost: $host\r\n\r\n"
-                    gw.getOutputStream().write(req.toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
-                    val line = java.io.BufferedReader(java.io.InputStreamReader(gw.getInputStream())).readLine()
-                    gw.close()
-                    log(if (line?.contains(" 200") == true) "I" else "E",
-                        "自检4 网关 ${ep.name}(${ep.host}) → ${line ?: "无响应"}")
-                } catch (e: Exception) {
-                    log("E", "自检4 网关 ${ep.name}(${ep.host}) ✘ ${e.message}")
-                }
+            if (host == null) {
+                log("E", "自检4 跳过：规则表为空")
+            } else if (!deep) {
+                log("I", "自检4 跳过：点「自检」按钮才会逐个网关握手")
             } else {
-                log("E", "自检4 跳过：规则表或网关池为空")
+                var ok = 0
+                for (ep in config.gateways) {
+                    try {
+                        val gw = Socket(); protectSocket?.invoke(gw)
+                        gw.connect(InetSocketAddress(InetAddress.getByName(ep.host), 443), 5000)
+                        gw.soTimeout = 5000
+                        val req = "CONNECT $host:443@${config.pathHost} HTTP/1.1\r\nHost: $host\r\n\r\n"
+                        gw.getOutputStream().write(req.toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
+                        val line = java.io.BufferedReader(java.io.InputStreamReader(gw.getInputStream())).readLine()
+                        gw.close()
+                        val good = line?.contains(" 200") == true
+                        if (good) ok++
+                        log(if (good) "I" else "E", "自检4 ${ep.name}(${ep.host}) → ${line ?: "无响应"}")
+                    } catch (e: Exception) {
+                        log("E", "自检4 ${ep.name}(${ep.host}) ✘ ${e.message}")
+                    }
+                }
+                log(if (ok > 0) "I" else "E", "自检4 小计：$ok/${config.gateways.size} 个网关可握手")
             }
             log("I", "自检结束")
         }

@@ -33,7 +33,7 @@ class TunnelVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (action == ACTION_SELFTEST) {
-            FreeProxy.selfTest()
+            FreeProxy.selfTest(deep = true)
             return START_STICKY
         }
         val kind = intent?.getStringExtra(EXTRA_KIND) ?: "pan"
@@ -121,10 +121,14 @@ class TunnelVpnService : VpnService() {
             "模式：不断网（只下发系统代理，其余流量照常走物理网络）")
 
         startForeground()
-        if (fullTunnel) startDnsRelay(pfd)
+        if (fullTunnel) {
+            // v106：整机接管 = tun2socks。hev 失败才退化成「只处理 DNS」（非代理 App 会断网）。
+            val hevOk = HevTunnel.start(this, pfd.fd, 1500)
+            if (!hevOk) startDnsRelay(pfd)
+        }
 
-        // 自检（1=DNS 2=直连 3=本地代理 4=网关握手）
-        FreeProxy.selfTest()
+        // 自检（1=DNS 2=直连 3=本地代理 4=逐个网关握手）
+        FreeProxy.selfTest(deep = false)
     }
 
     /** tun DNS 转发线程：只处理 UDP dst=53，其余包丢弃。 */
@@ -184,6 +188,7 @@ class TunnelVpnService : VpnService() {
     private fun stopAll() {
         dnsRunning = false
         try { dnsSock?.close() } catch (_: Exception) {}
+        HevTunnel.stop()
         try { tun?.close() } catch (_: Exception) {}
         tun = null
         FreeProxy.stop()

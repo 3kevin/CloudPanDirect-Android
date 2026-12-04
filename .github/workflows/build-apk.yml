@@ -18,6 +18,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Fetch hev-socks5-tunnel native libs
+        run: |
+          set -e
+          curl -sL -o /tmp/hev.aar https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar
+          unzip -o -q /tmp/hev.aar -d /tmp/hev
+          mkdir -p app/src/main/jniLibs
+          for abi in arm64-v8a armeabi-v7a; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+            cp "/tmp/hev/jni/$abi/libhev-socks5-tunnel.so" "app/src/main/jniLibs/$abi/"
+          done
+          ls -l app/src/main/jniLibs/*/
+
       - name: Build debug APK
         run: |
           gradle --no-daemon -p . assembleDebug || \
