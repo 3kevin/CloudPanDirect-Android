@@ -125,6 +125,57 @@ object FreeProxy {
         return true
     }
 
+    /** v110：域名直连名单（按方案存 SharedPreferences），网关 403 自动收录。 */
+    @Volatile var activeKind = "pan"
+    @Volatile var scopeMatchedOnly = false
+    @Volatile var appContext: android.content.Context? = null
+
+    fun allowlist(): Set<String> {
+        val c = appContext ?: return emptySet()
+        return c.getSharedPreferences("allowlist", 0).getStringSet(activeKind, emptySet()) ?: emptySet()
+    }
+
+    private fun editAllowlist(domain: String, add: Boolean): Boolean {
+        val c = appContext ?: return false
+        val p = c.getSharedPreferences("allowlist", 0)
+        val set = LinkedHashSet(p.getStringSet(activeKind, emptySet()) ?: emptySet())
+        val d = domain.trim().removePrefix("*.").lowercase()
+        val ok = if (add) set.add(d) else set.remove(d)
+        if (ok) p.edit().putStringSet(activeKind, set).apply()
+        return ok
+    }
+
+    fun allowlistAdd(domain: String) = editAllowlist(domain, true)
+    fun allowlistRemove(domain: String) = editAllowlist(domain, false)
+
+    fun allowlistAutoAdd(host: String) {
+        if (editAllowlist(host, true)) {
+            log("I", "GATEWAY403 已把 $host 记入直连名单（下次直接走直连）")
+        }
+    }
+
+    /** v110：TCP 握手延迟（毫秒），「测延迟」按钮写入；选路时把延迟低的排前面。 */
+    fun measureAllGateways() {
+        thread(name = "gw-latency") {
+            log("I", "延迟测试开始（${config.gateways.size} 个网关，每个最多等 5 秒）")
+            for (ep in config.gateways) {
+                val t0 = System.currentTimeMillis()
+                try {
+                    val s = Socket(); protectSocket?.invoke(s)
+                    s.connect(InetSocketAddress(InetAddress.getByName(ep.host), 443), 5000)
+                    s.close()
+                    val ms = (System.currentTimeMillis() - t0).toInt()
+                    gatewayLatency[ep.host] = ms
+                    log("I", "延迟 ${ep.name}(${ep.host}) = ${ms}ms")
+                } catch (e: Exception) {
+                    gatewayLatency[ep.host] = -1
+                    log("E", "延迟 ${ep.name}(${ep.host}) ✘ ${e.message}")
+                }
+            }
+            log("I", "延迟测试完成")
+        }
+    }
+
     fun start(lan: Boolean) {
         if (running) return
         lanShare = lan
@@ -314,8 +365,26 @@ object FreeProxy {
             directFlow(client, host, port, isConnect)
             return
         }
+        // v110：域名直连名单优先于一切（对齐 iOS DirectAllowlist）。
+        if (allowlist().any { host == it || host.endsWith(".$it") }) {
+            log("I", "SESSION $host:$port → 直连（直连名单）")
+            directFlow(client, host, port, isConnect)
+            return
+        }
         val matched = config.matchHosts.any { host.endsWith(it) || host == it }
         if (!matched) {
+            if (scopeMatchedOnly) {
+                // v110：代理范围=仅规则域名 —— 未命中快速拒绝（对齐 iOS 三档语义里的「仅命中规则」）
+                log("I", "SESSION $host:$port → 拒绝（代理范围=仅规则域名，未命中）")
+                try {
+                    client.getOutputStream().write(
+                        (if (isConnect) "HTTP/1.1 403 Forbidden\r\n\r\n"
+                        else "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").toByteArray()
+                    )
+                    client.getOutputStream().flush()
+                } catch (_: Exception) {}
+                return
+            }
             // iOS：未命中规则 → passthrough 直连（规则表见「生效规则」；云盘默认只 3 个域名）
             log("I", "SESSION $host:$port → 直连（未命中规则，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
             directFlow(client, host, port, isConnect)
@@ -389,6 +458,8 @@ object FreeProxy {
                     log("E", "网关 ${endpoint.name} 拒绝（${status.split("\r\n").firstOrNull() ?: "无响应"}）$host:$port")
                     skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
                     try { gw.close() } catch (_: Exception) {}
+                    // v110：网关 403 = 该域名不在免流白名单，自动记入直连名单（对齐 iOS GATEWAY403）
+                    if (status.contains("403")) allowlistAutoAdd(host)
                     continue
                 }
                 client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())

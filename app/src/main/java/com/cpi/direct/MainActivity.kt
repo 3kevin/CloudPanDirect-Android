@@ -29,6 +29,10 @@ class MainActivity : Activity() {
     private lateinit var trafficText: TextView
     private lateinit var logText: TextView
     private lateinit var diagText: TextView
+    private lateinit var baiduDot: TextView
+    private lateinit var baiduSwitch: Switch
+    private lateinit var gwText: TextView
+    private lateinit var allowText: TextView
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
@@ -96,7 +100,7 @@ class MainActivity : Activity() {
         page.addView(title)
 
         val ver = TextView(this)
-        ver.text = "引擎 v98 · Android 全功能版"
+        ver.text = "引擎 v102 · 三方案（云盘/反诈/百度）· 网关测速 · 直连名单"
         ver.textSize = 10f
         ver.gravity = Gravity.CENTER
         ver.setTextColor(Color.parseColor("#8E8E93"))
@@ -139,6 +143,22 @@ class MainActivity : Activity() {
         fraudSwitch = Switch(this)
         fraudRow.addView(fraudSwitch)
         statusCard.addView(fraudRow)
+        // v110：第三条隧道 —— 百度直连
+        val baiduRow = LinearLayout(this); baiduRow.orientation = LinearLayout.HORIZONTAL
+        baiduRow.gravity = Gravity.CENTER_VERTICAL
+        baiduDot = TextView(this); baiduDot.text = "●"; baiduDot.textSize = 12f
+        baiduDot.setTextColor(Color.parseColor("#8E8E93")); baiduDot.setPadding(0, 0, dp(8), 0)
+        baiduRow.addView(baiduDot)
+        val baiduCol = LinearLayout(this); baiduCol.orientation = LinearLayout.VERTICAL
+        val baiduName = TextView(this); baiduName.text = "百度直连"; baiduName.textSize = 16f; baiduName.setTextColor(Color.BLACK)
+        val baiduSub = TextView(this)
+        baiduSub.text = "配置 baidu-svpn.json · 后缀 cloudnproxy.baidu.com · 百度域名A/B"
+        baiduSub.textSize = 11f; baiduSub.setTextColor(Color.GRAY)
+        baiduCol.addView(baiduName); baiduCol.addView(baiduSub)
+        baiduRow.addView(baiduCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        baiduSwitch = Switch(this)
+        baiduRow.addView(baiduSwitch)
+        statusCard.addView(baiduRow)
         addCard(statusCard)
 
         // 开关监听（带抑制守卫）
@@ -146,6 +166,7 @@ class MainActivity : Activity() {
             if (suppressSwitch) return@setOnCheckedChangeListener
             if (checked) {
                 fraudSwitch.isChecked = false
+                baiduSwitch.isChecked = false
                 startTunnelFor("pan", null)
             } else if (activeKind == "pan") stopTunnel()
         }
@@ -153,8 +174,17 @@ class MainActivity : Activity() {
             if (suppressSwitch) return@setOnCheckedChangeListener
             if (checked) {
                 panSwitch.isChecked = false
+                baiduSwitch.isChecked = false
                 startTunnelFor("fraud", null)
             } else if (activeKind == "fraud") stopTunnel()
+        }
+        baiduSwitch.setOnCheckedChangeListener { _, checked ->
+            if (suppressSwitch) return@setOnCheckedChangeListener
+            if (checked) {
+                panSwitch.isChecked = false
+                fraudSwitch.isChecked = false
+                startTunnelFor("baidu", null)
+            } else if (activeKind == "baidu") stopTunnel()
         }
 
         // 生效规则卡
@@ -162,6 +192,46 @@ class MainActivity : Activity() {
         ruleCard.addView(sectionLabel("生效规则（4 条）"))
         ruleCard.addView(bodyText("hydownload.pan.wo.cn、h5.pan.wo.cn、pan.wo.cn → 走免流网关（HTTP 走 153.3.236.22 改写，HTTPS 走网关池 CONNECT）\n其余 → passthrough 直连"))
         addCard(ruleCard)
+
+        // 网关卡（v110）：当前方案的网关池 + 逐个 TCP 握手测延迟
+        val gwCard = newCard()
+        gwCard.addView(sectionLabel("网关（当前方案）"))
+        gwText = TextView(this); gwText.textSize = 12f; gwText.setTextColor(Color.DKGRAY)
+        gwCard.addView(gwText)
+        val measureBtn = Button(this); measureBtn.text = "测延迟"; measureBtn.textSize = 13f
+        measureBtn.setOnClickListener {
+            FreeProxy.measureAllGateways()
+            Toast.makeText(this, "正在逐个测网关，6 秒后看结果", Toast.LENGTH_SHORT).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshLog() }, 6500)
+        }
+        gwCard.addView(measureBtn)
+        addCard(gwCard)
+
+        // 直连名单卡（v110）：按方案独立，网关 403 自动收录
+        val allowCard = newCard()
+        allowCard.addView(sectionLabel("域名直连名单"))
+        allowText = TextView(this); allowText.textSize = 12f; allowText.setTextColor(Color.DKGRAY)
+        allowCard.addView(allowText)
+        val allowInput = EditText(this)
+        allowInput.hint = "例如 bcebos.com（子域名自动包含）"; allowInput.textSize = 13f
+        allowCard.addView(allowInput)
+        val allowAdd = Button(this); allowAdd.text = "加入名单"; allowAdd.textSize = 13f
+        allowAdd.setOnClickListener {
+            val d = allowInput.text.toString().trim()
+            if (d.isNotEmpty()) {
+                FreeProxy.allowlistAdd(d)
+                allowInput.setText("")
+                refreshLog()
+            }
+        }
+        allowCard.addView(allowAdd)
+        val allowClear = Button(this); allowClear.text = "清空名单"; allowClear.textSize = 13f
+        allowClear.setOnClickListener {
+            FreeProxy.allowlist().toList().forEach { FreeProxy.allowlistRemove(it) }
+            refreshLog()
+        }
+        allowCard.addView(allowClear)
+        addCard(allowCard)
 
         // 配置卡
         val cfgCard = newCard()
@@ -211,6 +281,18 @@ class MainActivity : Activity() {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshLog() }, 3500)
         }
         logCard.addView(selfTest)
+        val exportBtn = Button(this); exportBtn.text = "导出日志到文件"; exportBtn.setTextColor(Color.parseColor("#0DA675")); exportBtn.textSize = 12f
+        exportBtn.setOnClickListener {
+            try {
+                val dir = getExternalFilesDir(null) ?: filesDir
+                val f = File(dir, "联通直连-日志.txt")
+                f.writeText(FreeProxy.fullLog().joinToString("\n"))
+                Toast.makeText(this, "已导出：${f.absolutePath}", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+        logCard.addView(exportBtn)
         logText = TextView(this)
         logText.textSize = 11f; logText.setTextColor(Color.parseColor("#333333"))
         logText.setBackgroundColor(Color.parseColor("#F6F6F6"))
@@ -363,6 +445,19 @@ class MainActivity : Activity() {
         val logs = FreeProxy.recentLog(15)
         val text = if (logs.isEmpty()) "（暂无日志）" else logs.joinToString("\n")
         if (text != lastLog) { lastLog = text; logText.text = text }
+        // v110：网关延迟与直连名单随刷新一起更新
+        val lat = gatewayLatency
+        gwText.text = FreeProxy.config.gateways.joinToString("\n") { ep ->
+            val ms = lat[ep.host]
+            val tail = when {
+                ms == null -> "未测"
+                ms < 0 -> "不可用"
+                else -> "${ms}ms"
+            }
+            "${ep.name}  ${ep.host}  $tail"
+        } + "\n（延迟低的会排在选路前面）"
+        val allow = FreeProxy.allowlist()
+        allowText.text = if (allow.isEmpty()) "（空：网关 403 会自动收录）" else allow.joinToString("\n")
     }
 
     private fun fmtB(b: Long): String =

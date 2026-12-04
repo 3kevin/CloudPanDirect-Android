@@ -54,7 +54,11 @@ class TunnelVpnService : VpnService() {
         val takeOverAll = prefs.getBoolean("takeOverAll", true)
         val dropQuic = prefs.getBoolean("dropQuic", false)
 
-        val jsonFile = File(filesDir, if (kind == "fraud") "fraud-svpn.json" else "svpn.json")
+        val jsonFile = File(filesDir, when (kind) {
+            "fraud" -> "fraud-svpn.json"
+            "baidu" -> "baidu-svpn.json"
+            else -> "svpn.json"
+        })
         val jsonText = if (jsonFile.exists()) {
             try { jsonFile.readText() } catch (_: Exception) { FreeConfig.defaultJSON(kind) }
         } else FreeConfig.defaultJSON(kind)
@@ -64,6 +68,16 @@ class TunnelVpnService : VpnService() {
         }
         FreeProxy.takeOverAll = takeOverAll
         FreeProxy.dropQuic = dropQuic
+        // v110：方案上下文（直连名单按方案分份）+ 代理范围语义（关=仅规则域名，未命中快速拒绝）
+        FreeProxy.appContext = applicationContext
+        FreeProxy.activeKind = kind
+        FreeProxy.scopeMatchedOnly = !takeOverAll
+        // v110：把测过延迟的可用网关排到最前
+        if (!gatewayLatency.isEmpty()) {
+            val sorted = FreeProxy.config.gateways
+                .sortedBy { ep -> gatewayLatency[ep.host]?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+            FreeProxy.config = FreeProxy.config.copy(gateways = sorted)
+        }
         FreeProxy.resetTraffic()
         FreeProxy.clearLog()
         FreeProxy.log("I", "隧道启动：${FreeProxy.config.name} · 后缀 @${FreeProxy.config.pathHost}")
