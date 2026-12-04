@@ -493,7 +493,9 @@ class MainActivity : Activity() {
                 append(if (okGw > 0) "（测过可用 $okGw）" else "（未测延迟）")
                 append("\n直连名单：${FreeProxy.allowlist().size} 条\n")
                 append("免流 / 计费：${fmtB(FreeProxy.gatewayBytes.get())} / ${fmtB(FreeProxy.directBytes.get())}\n")
-                append("版本：1.1.1")
+                append("版本：${runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull() ?: "-"}")
             }
         }
     }
