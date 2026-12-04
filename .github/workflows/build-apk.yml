@@ -1,4 +1,4 @@
-﻿name: Build Android APK
+name: Build Android APK
 
 on:
   push:
@@ -38,11 +38,11 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/鑱旈€氱洿杩?android-1.1.1.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/联通直连-android-1.1.1.apk"
           ls -l dist/
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: 鑱旈€氱洿杩?android
+          name: 联通直连-android
           path: dist/*.apk
