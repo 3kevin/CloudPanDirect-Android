@@ -37,7 +37,7 @@ class ConfigEditorActivity : Activity() {
         val title = TextView(this)
         title.text = "编辑${when (kind) { "fraud" -> "反诈"; "baidu" -> "百度"; else -> "云盘" }}配置（$fileName）"
         title.textSize = 16f
-        title.setTextColor(Color.BLACK)
+        title.setTextColor(Color.WHITE)
         title.setPadding(0, 0, 0, pad / 2)
         root.addView(title)
 
