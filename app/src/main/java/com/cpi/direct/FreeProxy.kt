@@ -366,8 +366,8 @@ object FreeProxy {
     // ---------- 分流决策（对应 iOS RuleEngine.decide） ----------
     private fun route(client: Socket, host: String, port: Int, isConnect: Boolean,
                       uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
-        // v113：域名归一化 —— 去尾部点、转小写；代理/隧道送来的主机名大小写不定
-        val h = host.trim().trimEnd('.').lowercase()
+        // v113：域名归一化 —— 去尾部点、转小写、剔除不可见字符；代理/隧道送来的主机名形态不定
+        val h = host.trim().trimEnd('.').lowercase().filter { it.code in 0x21..0x7e }
         // 苹果域名直连（iOS passthrough 白名单）
         if (DIRECT.any { h.endsWith(it) }) {
             log("I", "SESSION $h:$port → 直连（苹果域名）")
@@ -576,7 +576,12 @@ object FreeProxy {
                     val nl = ((data[d0 + 3].toInt() and 0xff) shl 8) or (data[d0 + 4].toInt() and 0xff)
                     if (d0 + 5 + nl <= extEnd) {
                         val name = String(data, d0 + 5, nl, Charsets.US_ASCII)
-                        if (name.isNotEmpty()) return name.lowercase() to data.copyOfRange(0, total)
+                        // v114：有的客户端 server_name 末尾带 \0 或含大写——不清洗 endsWith 永远失败
+                        val clean = name.replace("\u0000", "").trim().lowercase()
+                            .filter { it.code in 0x21..0x7e }
+                        if (clean.contains('.')) {
+                            return clean to data.copyOfRange(0, total)
+                        }
                     }
                 }
                 p = d0 + l
