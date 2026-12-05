@@ -46,6 +46,19 @@ object FreeProxy {
 
     private val skip = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** v116：目标级网关失败缓存（对齐 iOS GatewaySkipCache）——某目标被网关拒过，5 分钟内不再白等。 */
+    private val targetSkip = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun targetSkipped(host: String, port: Int): Boolean {
+        val until = targetSkip["$host:$port"] ?: return false
+        if (System.currentTimeMillis() > until) { targetSkip.remove("$host:$port"); return false }
+        return true
+    }
+
+    /** v116：对齐 iOS GatewayPortPolicy —— 443、80、8000-8999 可借网关，其余端口直连。 */
+    private fun gatewayPortAllowed(port: Int): Boolean =
+        port == 443 || port == 80 || port in 8000..8999
+
     private val logBuf = ArrayDeque<String>()
     private const val LOG_MAX = 3000
 
@@ -305,7 +318,7 @@ object FreeProxy {
                     if (sni != null) { host2 = sni.first; sniffed = sni.second }
                 }
                 route(client, host2, port, isConnect = true, uri = null, ver = "HTTP/1.1",
-                      headers = emptyList(), rest = sniffed ?: ByteArray(0))
+                      headers = emptyList(), rest = sniffed ?: ByteArray(0), head = ByteArray(0))
             }
             3 -> udpAssociate(client, out)
             else -> client.close()
@@ -377,7 +390,7 @@ object FreeProxy {
         if (method == "CONNECT") {
             val (h, p) = splitAuthority(target, 443)
             route(client, h, p, isConnect = true, uri = null, ver = ver,
-                  headers = lines.drop(1), rest = rest)
+                  headers = lines.drop(1), rest = rest, head = head)
             return
         }
         val host = lines.firstOrNull { it.lowercase().startsWith("host:") }
@@ -387,12 +400,13 @@ object FreeProxy {
             "/" + target.substringAfter("://").substringAfter('/', missingDelimiterValue = "")
         else target
         route(client, host, port, isConnect = false, uri = uri, ver = ver,
-              headers = lines.drop(1), rest = rest)
+              headers = lines.drop(1), rest = rest, head = head)
     }
 
     // ---------- 分流决策（对应 iOS RuleEngine.decide） ----------
     private fun route(client: Socket, host: String, port: Int, isConnect: Boolean,
-                      uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
+                      uri: String?, ver: String, headers: List<String>, rest: ByteArray,
+                      head: ByteArray = ByteArray(0)) {
         // v113：域名归一化 —— 去尾部点、转小写、剔除不可见字符；代理/隧道送来的主机名形态不定
         val h = host.trim().trimEnd('.').lowercase().filter { it.code in 0x21..0x7e }
         // 苹果域名直连（iOS passthrough 白名单）
@@ -417,6 +431,16 @@ object FreeProxy {
             if (h.endsWith(r) || h == r) { matched = true; break }
         }
         if (!matched) {
+            // v116：对齐 iOS gatewayForAll —— 「全部网页流量」下未命中也先借网关试（CONNECT / 明文 HTTP），
+            // 网关拒绝（403 等）才回退直连 + 记直连名单 + 目标级 SkipCache 5 分钟。
+            // 旧版未命中直接 passthrough，从不试网关 —— 免流占比恒为 0% 的根因。
+            if (takeOverAll && !targetSkipped(h, port) && gatewayPortAllowed(port)) {
+                log("I", "SESSION $h:$port → 试网关（全部网页流量，未命中也借道）")
+                gatewayConnect(client, h, port, headers, rest,
+                               plainHead = if (isConnect) null else head,
+                               fallbackUri = if (isConnect) null else uri)
+                return
+            }
             if (scopeMatchedOnly) {
                 // v110：代理范围=仅规则域名 —— 未命中快速拒绝（对齐 iOS 三档语义里的「仅命中规则」）
                 log("I", "SESSION $h:$port → 拒绝（代理范围=仅规则域名，未命中）")
@@ -473,9 +497,11 @@ object FreeProxy {
         }
     }
 
-    /** HTTPS 免流（iOS core.https + 网关池）：CONNECT host:port@pathHost，删 Host/X-Online-Host。 */
+    /** HTTPS 免流（iOS core.https + 网关池）：CONNECT host:port@pathHost，删 Host/X-Online-Host。
+     *  v116：plainHead/fallbackUri 支持「未命中明文 HTTP 借网关隧道」（对齐 iOS silentTunnel）。 */
     private fun gatewayConnect(client: Socket, host: String, port: Int,
-                               headers: List<String>, rest: ByteArray) {
+                               headers: List<String>, rest: ByteArray,
+                               plainHead: ByteArray? = null, fallbackUri: String? = null) {
         for (endpoint in config.gateways) {
             if (gwSkipped(endpoint.host)) continue
             val gw = try { newSocket(endpoint.host, 443) } catch (_: Exception) {
@@ -504,7 +530,18 @@ object FreeProxy {
                     try { gw.close() } catch (_: Exception) {}
                     // v110：网关 403 = 该域名不在免流白名单，自动记入直连名单（对齐 iOS GATEWAY403）
                     if (status.contains("403")) allowlistAutoAdd(host)
+                    // v116：目标级 SkipCache —— 被拒过的目标 5 分钟内不再白等（对齐 iOS）
+                    targetSkip["$host:$port"] = System.currentTimeMillis() + SKIP_MS
                     continue
+                }
+                if (plainHead != null) {
+                    // v116：明文 HTTP 借网关隧道 —— 隧道建好后把原始请求递进去（对齐 iOS silentTunnel），不能回 200
+                    gw.getOutputStream().write(plainHead)
+                    if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
+                    gw.soTimeout = 0
+                    log("I", "SESSION $host:$port → 网关 ${endpoint.name}（明文借道）")
+                    pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
+                    return
                 }
                 client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 client.getOutputStream().flush()
@@ -520,7 +557,7 @@ object FreeProxy {
             }
         }
         log("E", "所有网关不可用，回退直连 $host:$port")
-        fallbackDirect(client, host, port, null, "HTTP/1.1", headers, rest)
+        fallbackDirect(client, host, port, fallbackUri, "HTTP/1.1", headers, rest)
     }
 
     private fun fallbackDirect(client: Socket, host: String, port: Int,
