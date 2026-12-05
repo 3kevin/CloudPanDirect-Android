@@ -438,7 +438,8 @@ object FreeProxy {
                 log("I", "SESSION $h:$port → 试网关（全部网页流量，未命中也借道）")
                 gatewayConnect(client, h, port, headers, rest,
                                plainHead = if (isConnect) null else head,
-                               fallbackUri = if (isConnect) null else uri)
+                               fallbackUri = if (isConnect) null else uri,
+                               borrowed = true)
                 return
             }
             if (scopeMatchedOnly) {
@@ -498,10 +499,13 @@ object FreeProxy {
     }
 
     /** HTTPS 免流（iOS core.https + 网关池）：CONNECT host:port@pathHost，删 Host/X-Online-Host。
-     *  v116：plainHead/fallbackUri 支持「未命中明文 HTTP 借网关隧道」（对齐 iOS silentTunnel）。 */
+     *  v116：plainHead/fallbackUri 支持「未命中明文 HTTP 借网关隧道」（对齐 iOS silentTunnel）。
+     *  v120：borrowed=true（未命中借道）时，首个 403 直接回退——403 是"目标不在白名单"，
+     *        换网关结果相同，串行试 6 个 × 每个数秒 = 每个新连接卡 30 秒（"没网"的元凶）。 */
     private fun gatewayConnect(client: Socket, host: String, port: Int,
                                headers: List<String>, rest: ByteArray,
-                               plainHead: ByteArray? = null, fallbackUri: String? = null) {
+                               plainHead: ByteArray? = null, fallbackUri: String? = null,
+                               borrowed: Boolean = false) {
         for (endpoint in config.gateways) {
             if (gwSkipped(endpoint.host)) continue
             val gw = try { newSocket(endpoint.host, 443) } catch (_: Exception) {
@@ -532,6 +536,12 @@ object FreeProxy {
                     if (status.contains("403")) allowlistAutoAdd(host)
                     // v116：目标级 SkipCache —— 被拒过的目标 5 分钟内不再白等（对齐 iOS）
                     targetSkip["$host:$port"] = System.currentTimeMillis() + SKIP_MS
+                    // v120：未命中借道的 403 换网关也一样，立即回退，别串行拖 30 秒
+                    if (borrowed && status.contains("403")) {
+                        log("I", "借道被拒（403），立即回退直连 $host:$port")
+                        fallbackDirect(client, host, port, fallbackUri, "HTTP/1.1", headers, rest)
+                        return
+                    }
                     continue
                 }
                 if (plainHead != null) {
