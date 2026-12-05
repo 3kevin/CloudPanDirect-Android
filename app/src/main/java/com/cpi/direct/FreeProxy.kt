@@ -21,6 +21,8 @@ import kotlin.concurrent.thread
  *  - 字节按 pipe 实际转发量计数
  */
 object FreeProxy {
+    /** v120：构建标记 —— 打进日志里，用于确认设备上跑的到底是哪一版代码。 */
+    const val BUILD_TAG = "v120"
     const val SOCKS5_PORT = 7079
     /** v115：HTTP 代理端口可降级（7078 被占时依次试 7080/7081），实际值在 start 后确定。 */
     var HTTP_PORT = 7078
@@ -424,11 +426,11 @@ object FreeProxy {
                 return
             }
             // iOS：未命中规则 → passthrough 直连（规则表见「生效规则」；云盘默认只 3 个域名）
-            log("I", "SESSION $h:$port → 直连（未命中规则，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
+            log("I", "SESSION $h:$port → 直连（未命中规则 $BUILD_TAG，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
             // v114：云盘域名却未命中时，把两侧字符串逐字节打出来 —— 真有脏字符立刻现形
             if (h.contains("pan.wo.cn")) {
                 fun hex(s: String) = s.toCharArray().joinToString(" ") { "0x%02x".format(it.code) }
-                log("D", "匹配调试 h=[${hex(h)}] 规则=[${config.matchHosts.joinToString(" | ") { hex(it) }}]")
+                log("I", "匹配调试 $BUILD_TAG h=[${hex(h)}] 规则=[${config.matchHosts.joinToString(" | ") { hex(it) }}]")
             }
             directFlow(client, h, port, isConnect, rest)
             return
