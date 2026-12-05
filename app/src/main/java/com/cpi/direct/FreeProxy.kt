@@ -270,8 +270,15 @@ object FreeProxy {
         when (cmd) {
             1 -> {
                 out.write(byteArrayOf(5, 0, 0, 4) + ByteArray(16) + byteArrayOf(0, 0)); out.flush()
-                route(client, host, port, isConnect = true, uri = null, ver = "HTTP/1.1",
-                      headers = emptyList(), rest = ByteArray(0))
+                // v113：整机接管下 App 连的是 IP —— 443 先嗅 TLS ClientHello 的 SNI 还原域名再分流
+                var host2 = host
+                var sniffed: ByteArray? = null
+                if (host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")) && port == 443) {
+                    val sni = sniffSni(client)
+                    if (sni != null) { host2 = sni.first; sniffed = sni.second }
+                }
+                route(client, host2, port, isConnect = true, uri = null, ver = "HTTP/1.1",
+                      headers = emptyList(), rest = sniffed ?: ByteArray(0))
             }
             3 -> udpAssociate(client, out)
             else -> client.close()
@@ -359,23 +366,25 @@ object FreeProxy {
     // ---------- 分流决策（对应 iOS RuleEngine.decide） ----------
     private fun route(client: Socket, host: String, port: Int, isConnect: Boolean,
                       uri: String?, ver: String, headers: List<String>, rest: ByteArray) {
+        // v113：域名归一化 —— 去尾部点、转小写；代理/隧道送来的主机名大小写不定
+        val h = host.trim().trimEnd('.').lowercase()
         // 苹果域名直连（iOS passthrough 白名单）
-        if (DIRECT.any { host.endsWith(it) }) {
-            log("I", "SESSION $host:$port → 直连（苹果域名）")
-            directFlow(client, host, port, isConnect)
+        if (DIRECT.any { h.endsWith(it) }) {
+            log("I", "SESSION $h:$port → 直连（苹果域名）")
+            directFlow(client, h, port, isConnect, rest)
             return
         }
         // v110：域名直连名单优先于一切（对齐 iOS DirectAllowlist）。
-        if (allowlist().any { host == it || host.endsWith(".$it") }) {
-            log("I", "SESSION $host:$port → 直连（直连名单）")
-            directFlow(client, host, port, isConnect)
+        if (allowlist().any { h == it || h.endsWith(".$it") }) {
+            log("I", "SESSION $h:$port → 直连（直连名单）")
+            directFlow(client, h, port, isConnect, rest)
             return
         }
-        val matched = config.matchHosts.any { host.endsWith(it) || host == it }
+        val matched = config.matchHosts.any { h.endsWith(it) || h == it }
         if (!matched) {
             if (scopeMatchedOnly) {
                 // v110：代理范围=仅规则域名 —— 未命中快速拒绝（对齐 iOS 三档语义里的「仅命中规则」）
-                log("I", "SESSION $host:$port → 拒绝（代理范围=仅规则域名，未命中）")
+                log("I", "SESSION $h:$port → 拒绝（代理范围=仅规则域名，未命中）")
                 try {
                     client.getOutputStream().write(
                         (if (isConnect) "HTTP/1.1 403 Forbidden\r\n\r\n"
@@ -386,14 +395,14 @@ object FreeProxy {
                 return
             }
             // iOS：未命中规则 → passthrough 直连（规则表见「生效规则」；云盘默认只 3 个域名）
-            log("I", "SESSION $host:$port → 直连（未命中规则，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
-            directFlow(client, host, port, isConnect)
+            log("I", "SESSION $h:$port → 直连（未命中规则，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
+            directFlow(client, h, port, isConnect, rest)
             return
         }
         if (isConnect || port != 80) {
-            gatewayConnect(client, host, port, headers, rest)
+            gatewayConnect(client, h, port, headers, rest)
         } else {
-            httpGatewayFlow(client, host, uri ?: "/", ver, headers, rest)
+            httpGatewayFlow(client, h, uri ?: "/", ver, headers, rest)
         }
     }
 
@@ -465,6 +474,8 @@ object FreeProxy {
                 client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 client.getOutputStream().flush()
                 gw.soTimeout = 0
+                // v113：嗅探到的 TLS 首包（ClientHello）要补发给网关，否则 TLS 握手残缺
+                if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
                 pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
                 return
@@ -496,14 +507,15 @@ object FreeProxy {
             } else {
                 up.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 up.getOutputStream().flush()
+                if (rest.isNotEmpty()) up.getOutputStream().write(rest)
             }
             up.soTimeout = 0
             pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
         } catch (_: Exception) { }
     }
 
-    /** passthrough 直连；CONNECT 形态必须先回 200 再管道。 */
-    private fun directFlow(client: Socket, host: String, port: Int, isConnect: Boolean) {
+    /** passthrough 直连；CONNECT 形态必须先回 200 再管道。rest 是 CONNECT 后已嗅探到的首包（TLS ClientHello），不能丢。 */
+    private fun directFlow(client: Socket, host: String, port: Int, isConnect: Boolean, rest: ByteArray) {
         val up = try { newSocket(host, port) } catch (_: Exception) {
             log("E", "直连失败 $host:$port")
             return
@@ -513,12 +525,66 @@ object FreeProxy {
                 client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
                 client.getOutputStream().flush()
             }
+            if (rest.isNotEmpty()) up.getOutputStream().write(rest)
             up.soTimeout = 0
             pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
         } catch (_: Exception) { }
     }
 
     // ---------- 工具 ----------
+
+    /** v113：从 TLS ClientHello 嗅探 SNI。整机接管下 App 连的是 IP，域名只有这里能拿回来。
+     *  返回 (SNI 域名, 已读出的首包字节)；读不到/不是 TLS 返回 null。 */
+    private fun sniffSni(client: Socket): Pair<String, ByteArray>? {
+        try {
+            client.soTimeout = 2000
+            val buf = java.io.ByteArrayOutputStream()
+            val tmp = ByteArray(4096)
+            var total = 0
+            var need = 5
+            while (total < need && total < 16384) {
+                val n = try { client.getInputStream().read(tmp) } catch (_: Exception) { return null }
+                if (n <= 0) return null
+                buf.write(tmp, 0, n); total += n
+                val data = buf.toByteArray()
+                if (data.size >= 5 && data[0].toInt() == 0x16) {
+                    val recLen = ((data[3].toInt() and 0xff) shl 8) or (data[4].toInt() and 0xff)
+                    need = 5 + recLen
+                }
+            }
+            val data = buf.toByteArray()
+            if (data.size < 11 || data[5].toInt() != 0x01) return null   // 不是 ClientHello
+            val hsLen = ((data[6].toInt() and 0xff) shl 16) or
+                        ((data[7].toInt() and 0xff) shl 8) or (data[8].toInt() and 0xff)
+            var p = 9
+            val end = minOf(data.size, 9 + hsLen)
+            p += 2 + 32                                                  // client version + random
+            if (p >= end) return null
+            val sidLen = data[p].toInt() and 0xff; p += 1 + sidLen
+            if (p + 2 > end) return null
+            val csLen = ((data[p].toInt() and 0xff) shl 8) or (data[p + 1].toInt() and 0xff); p += 2 + csLen
+            if (p >= end) return null
+            val compLen = data[p].toInt() and 0xff; p += 1 + compLen
+            if (p + 2 > end) return null
+            val extLen = ((data[p].toInt() and 0xff) shl 8) or (data[p + 1].toInt() and 0xff); p += 2
+            val extEnd = minOf(end, p + extLen)
+            while (p + 4 <= extEnd) {
+                val t = ((data[p].toInt() and 0xff) shl 8) or (data[p + 1].toInt() and 0xff)
+                val l = ((data[p + 2].toInt() and 0xff) shl 8) or (data[p + 3].toInt() and 0xff)
+                val d0 = p + 4
+                if (t == 0x0000 && d0 + 5 <= extEnd) {                    // server_name
+                    val nl = ((data[d0 + 3].toInt() and 0xff) shl 8) or (data[d0 + 4].toInt() and 0xff)
+                    if (d0 + 5 + nl <= extEnd) {
+                        val name = String(data, d0 + 5, nl, Charsets.US_ASCII)
+                        if (name.isNotEmpty()) return name.lowercase() to data.copyOfRange(0, total)
+                    }
+                }
+                p = d0 + l
+            }
+            return null
+        } catch (_: Exception) { return null }
+    }
+
     private fun readHead(client: Socket): Pair<ByteArray, ByteArray>? {
         val buf = ByteArrayOutputStream()
         val tmp = ByteArray(8192)
