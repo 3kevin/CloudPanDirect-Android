@@ -407,10 +407,14 @@ object FreeProxy {
             directFlow(client, h, port, isConnect, rest)
             return
         }
-        val matched = config.matchHosts.any { raw ->
-            // v114：规则条目同样强清洗 —— 规则来自 svpn.json 提取，可能带大写/隐藏字符
+        // v120.1：逐条规则打印判定结果 —— 域名明明在表里却未命中时，这里必然露馅
+        var matched = false
+        for (raw in config.matchHosts) {
             val r = raw.trim().trimEnd('.').lowercase().filter { c -> c.code in 0x21..0x7e }
-            h.endsWith(r) || h == r
+            if (h.contains("pan.wo.cn") || h.contains("mijia") || h.contains("baidu")) {
+                log("I", "MATCH h.len=${h.length} r='$r' r.len=${r.length} eq=${h == r} ends=${h.endsWith(r)}")
+            }
+            if (h.endsWith(r) || h == r) { matched = true; break }
         }
         if (!matched) {
             if (scopeMatchedOnly) {
@@ -426,12 +430,7 @@ object FreeProxy {
                 return
             }
             // iOS：未命中规则 → passthrough 直连（规则表见「生效规则」；云盘默认只 3 个域名）
-            log("I", "SESSION $h:$port → 直连（未命中规则 $BUILD_TAG，生效规则 ${config.matchHosts.size} 条：${config.matchHosts.joinToString("/")}）")
-            // v114：云盘域名却未命中时，把两侧字符串逐字节打出来 —— 真有脏字符立刻现形
-            if (h.contains("pan.wo.cn")) {
-                fun hex(s: String) = s.toCharArray().joinToString(" ") { "0x%02x".format(it.code) }
-                log("I", "匹配调试 $BUILD_TAG h=[${hex(h)}] 规则=[${config.matchHosts.joinToString(" | ") { hex(it) }}]")
-            }
+            log("I", "SESSION $h:$port → 直连（未命中规则 $BUILD_TAG）")
             directFlow(client, h, port, isConnect, rest)
             return
         }
