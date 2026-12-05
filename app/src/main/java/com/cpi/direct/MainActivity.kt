@@ -103,9 +103,10 @@ class MainActivity : Activity() {
         page.orientation = LinearLayout.VERTICAL
         page.setPadding(dp(16), dp(16), dp(16), dp(24))
         scroll.addView(page)
-        // v113：iOS 式结构 —— 内容区 + 底部常驻操作条
+        // v113：iOS 式结构 —— 内容区 + 底部常驻操作条（宽度必须 MATCH_PARENT，竖向 weight 只拉高度）
         val root = LinearLayout(this); root.orientation = LinearLayout.VERTICAL
-        root.addView(scroll, LinearLayout.LayoutParams(0, 0, 1f))
+        root.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(buildBottomBar())
         setContentView(root)
 
