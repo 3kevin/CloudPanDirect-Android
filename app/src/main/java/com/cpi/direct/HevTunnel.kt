@@ -24,14 +24,17 @@ object HevTunnel {
         false
     }
 
-    /** @return 是否成功拉起（拉起后会阻塞在 hev 内部循环，所以放在独立线程）。 */
+    /** @return 是否成功拉起（hev 内部起 work 线程后立刻返回，IsRunning 才是真状态）。 */
     fun start(ctx: Context, tunFd: Int, mtu: Int = 1500): Boolean {
         if (running) return true
         return try {
             val cfg = File(ctx.filesDir, "hev.yaml")
+            val logF = File(ctx.filesDir, "hev.log")
+            if (logF.exists()) logF.delete()
             cfg.writeText(
                 """
                 tunnel:
+                  name: tun0
                   mtu: $mtu
                   ipv4: 198.18.0.1
                 socks5:
@@ -39,7 +42,8 @@ object HevTunnel {
                   address: 127.0.0.1
                   udp: 'udp'
                 misc:
-                  log-level: warn
+                  log-file: ${logF.absolutePath}
+                  log-level: debug
                 """.trimIndent()
             )
             thread(name = "hev-main") {
@@ -47,18 +51,21 @@ object HevTunnel {
                     val ok = hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, tunFd)
                     running = false
                     FreeProxy.log(if (ok) "I" else "E", "hev 主循环退出（${if (ok) "正常" else "异常"}）")
+                    // v122：hev 退出后把它自己的日志搬进 App 日志 —— 秒退原因一目了然
+                    val lines = runCatching { logF.readLines().takeLast(30) }.getOrDefault(emptyList())
+                    lines.forEach { FreeProxy.log("D", "hev: $it") }
                 } catch (t: Throwable) {
                     running = false
                     FreeProxy.log("E", "hev 运行失败：${t.javaClass.simpleName}: ${t.message}")
                 }
             }
-            Thread.sleep(400)
+            Thread.sleep(600)
             val ok = try { hev.htproxy.TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
             running = ok
             FreeProxy.log(
                 if (ok) "I" else "E",
                 if (ok) "hev tun2socks 已启动：tun → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT} → 规则分流"
-                else "hev tun2socks 未就绪，回退为「只处理 DNS」模式（非代理 App 仍会断网）"
+                else "hev tun2socks 未就绪（原因见下方 hev: 行），回退为「只处理 DNS」模式"
             )
             ok
         } catch (t: Throwable) {
