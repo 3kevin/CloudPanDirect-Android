@@ -63,6 +63,58 @@ class MainActivity : Activity() {
         val sp = View(this); sp.setPadding(0, dp(6), 0, 0); page.addView(sp)
     }
 
+    /** v125：iOS 式入口行（图标 + 标题/副标题 + chevron），点击展开/收起紧跟其后的内容卡。 */
+    private fun attachCard(icon: String, title: String, sub: String,
+                           card: LinearLayout, open: Boolean = false) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(12), dp(10), dp(12), dp(10))
+        val bg = android.graphics.drawable.GradientDrawable()
+        bg.setColor(Color.parseColor("#171B22"))
+        bg.cornerRadius = dp(14f)
+        bg.setStroke(dp(1), Color.parseColor("#2A2F3A"))
+        row.background = bg
+
+        val iv = TextView(this)
+        iv.text = icon; iv.textSize = 16f; iv.gravity = Gravity.CENTER
+        iv.setTextColor(Color.WHITE)
+        val ibg = android.graphics.drawable.GradientDrawable()
+        ibg.setColor(Color.parseColor("#233036"))
+        ibg.cornerRadius = dp(10f)
+        iv.background = ibg
+        iv.layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).also { it.rightMargin = dp(10) }
+        row.addView(iv)
+
+        val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL
+        val tv = TextView(this); tv.text = title; tv.textSize = 15f; tv.setTextColor(Color.WHITE)
+        val sv = TextView(this); sv.text = sub; sv.textSize = 11f
+        sv.setTextColor(Color.parseColor("#8E8E93"))
+        col.addView(tv); col.addView(sv)
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val chev = TextView(this); chev.text = "⌄"; chev.textSize = 14f
+        chev.setTextColor(Color.parseColor("#8E8E93")); chev.setPadding(dp(8), 0, 0, 0)
+        row.addView(chev)
+
+        row.setOnClickListener {
+            val visible = card.visibility == View.VISIBLE
+            card.visibility = if (visible) View.GONE else View.VISIBLE
+            chev.text = if (visible) "›" else "⌄"
+        }
+        card.visibility = if (open) View.VISIBLE else View.GONE
+
+        page.addView(row)
+        val sp1 = View(this); sp1.setPadding(0, dp(5), 0, 0); page.addView(sp1)
+        // 内容卡通过左边距挂在入口下面（不动卡片自身 padding，避免破坏内部布局）
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.leftMargin = dp(12)
+        card.visibility = if (open) View.VISIBLE else View.GONE
+        page.addView(card, lp)
+        val sp2 = View(this); sp2.setPadding(0, dp(6), 0, 0); page.addView(sp2)
+    }
+
     private fun sectionLabel(t: String): TextView {
         val v = TextView(this)
         v.text = t; v.textSize = 12f
@@ -157,7 +209,7 @@ class MainActivity : Activity() {
         ruleBody = bodyText("")
         ruleCard.addView(ruleTitle)
         ruleCard.addView(ruleBody)
-        addCard(ruleCard)
+        attachCard("📋", "生效规则", "随方案变化 · 命中走网关，未命中借道", ruleCard)
 
         // 网关卡（v110）：当前方案的网关池 + 逐个 TCP 握手测延迟
         val gwCard = newCard()
@@ -171,7 +223,7 @@ class MainActivity : Activity() {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refreshLog() }, 6500)
         }
         gwCard.addView(measureBtn)
-        addCard(gwCard)
+        attachCard("🌐", "网关", "6 个网关 · 测延迟选路", gwCard)
 
         // 直连名单卡（v110）：按方案独立，网关 403 自动收录
         val allowCard = newCard()
@@ -197,7 +249,7 @@ class MainActivity : Activity() {
             refreshLog()
         }
         allowCard.addView(allowClear)
-        addCard(allowCard)
+        attachCard("🚫", "域名直连名单", "按方案独立 · 403 自动收录", allowCard)
 
         // 配置卡
         val cfgCard = newCard()
@@ -228,14 +280,14 @@ class MainActivity : Activity() {
         val editBaidu = Button(this); editBaidu.text = "编辑百度配置（baidu-svpn.json）"; editBaidu.textSize = 13f
         editBaidu.setOnClickListener { startActivity(ConfigEditorActivity.intent(this, "baidu")) }
         cfgCard.addView(editBaidu)
-        addCard(cfgCard)
+        attachCard("⚙️", "配置", "热点共享 · 整机接管 · 代理范围", cfgCard)
 
         // 本次流量卡
         val trafficCard = newCard()
         trafficCard.addView(sectionLabel("本次流量"))
         trafficText = TextView(this); trafficText.textSize = 13f
         trafficCard.addView(trafficText)
-        addCard(trafficCard)
+        attachCard("📊", "本次流量", "免流 / 计费 实时统计", trafficCard, open = true)
 
         // 免流域名统计卡（v121）：哪些域名网关真的收，一目了然
         val statCard = newCard()
@@ -243,7 +295,7 @@ class MainActivity : Activity() {
         statText = TextView(this); statText.textSize = 11f
         statText.setTextColor(Color.parseColor("#C7C7CC"))
         statCard.addView(statText)
-        addCard(statCard)
+        attachCard("📈", "免流域名统计", "按域名 · 哪些网关真的收", statCard)
 
         // 日志卡
         val logCard = newCard()
@@ -275,7 +327,7 @@ class MainActivity : Activity() {
         logText.setBackgroundColor(Color.parseColor("#10141A"))
         logText.setPadding(dp(8), dp(8), dp(8), dp(8))
         logCard.addView(logText)
-        addCard(logCard)
+        attachCard("🧾", "代理日志", "最近 15 条 · 自检 · 导出", logCard)
 
         // 诊断卡
         val diagCard = newCard()
@@ -288,7 +340,7 @@ class MainActivity : Activity() {
         diagCard.addView(selfBtn)
         diagText = TextView(this); diagText.textSize = 12f
         diagCard.addView(diagText)
-        addCard(diagCard)
+        attachCard("🩺", "运行诊断", "方案 · 模式 · 计数 · 版本", diagCard)
 
         // 使用说明卡
         val helpCard = newCard()
@@ -297,7 +349,7 @@ class MainActivity : Activity() {
             "隧道会接管全部流量并经本地免流代理转发：命中规则的域名走联通网关（免流），没命中的直连。" +
             "UDP 与非 HTTP 的 TCP 不在免流范围内（保持直连，不断网）。热点共享开启后，" +
             "热点设备把 HTTP 代理设为「本机IP:7078」同样走免流。首次使用需在系统弹窗里允许 VPN 配置。"))
-        addCard(helpCard)
+        attachCard("ℹ️", "使用说明", "免流原理与限制", helpCard)
 
         thread { poll() }
     }
