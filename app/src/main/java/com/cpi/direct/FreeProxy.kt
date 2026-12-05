@@ -585,9 +585,17 @@ object FreeProxy {
                 if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
                 statGwStart(host)
+                var gotData = false
                 pipe(client, gw) { n ->
+                    gotData = true
                     gatewayBytes.addAndGet(n.toLong())
                     statGwBytes(host, n)
+                }
+                // v126：借道连接 0 字节 = 网关收了 CONNECT 却转不动（如苏州A 对微信目标，
+                // 延迟实测 3.4 秒且建立后死掉）。拉黑目标 30 分钟，客户端重连时直接直连 → 有网。
+                if (borrowed && !gotData) {
+                    targetSkip["$host:$port"] = System.currentTimeMillis() + 30 * 60_000L
+                    log("E", "借道 $host:$port 经网关 0 字节传输 —— 已拉黑目标 30 分钟（重连将直连）")
                 }
                 return
             } catch (e: Exception) {
