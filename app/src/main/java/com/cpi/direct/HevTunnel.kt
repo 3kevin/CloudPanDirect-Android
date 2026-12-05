@@ -34,7 +34,6 @@ object HevTunnel {
             cfg.writeText(
                 """
                 tunnel:
-                  name: tun0
                   mtu: $mtu
                   ipv4: 198.18.0.1
                 socks5:
@@ -59,15 +58,19 @@ object HevTunnel {
                     FreeProxy.log("E", "hev 运行失败：${t.javaClass.simpleName}: ${t.message}")
                 }
             }
-            Thread.sleep(600)
-            val ok = try { hev.htproxy.TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
-            running = ok
+            // v127：hev 是异步起线程的 —— 轮询 2 秒确认它真的活着（秒退 = 配置/环境问题）
+            var alive = false
+            for (i in 1..8) {
+                Thread.sleep(250)
+                alive = try { hev.htproxy.TProxyService.TProxyIsRunning() } catch (_: Throwable) { false }
+                if (!alive) break
+            }
             FreeProxy.log(
-                if (ok) "I" else "E",
-                if (ok) "hev tun2socks 已启动：tun → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT} → 规则分流"
-                else "hev tun2socks 未就绪（原因见下方 hev: 行），回退为「只处理 DNS」模式"
+                if (alive) "I" else "E",
+                if (alive) "hev tun2socks 已启动：tun → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT} → 规则分流"
+                else "hev tun2socks 秒退（原因见上方 hev: 行）—— 回退为「只处理 DNS」模式"
             )
-            ok
+            alive
         } catch (t: Throwable) {
             FreeProxy.log("E", "hev 动态库不可用（${t.javaClass.simpleName}: ${t.message}），回退为「只处理 DNS」模式")
             false

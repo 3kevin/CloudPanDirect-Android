@@ -25,6 +25,7 @@ class TunnelVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     @Volatile private var dnsRunning = false
     private var dnsSock: DatagramSocket? = null
+    private var hevWatch: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
@@ -133,6 +134,18 @@ class TunnelVpnService : VpnService() {
                 FreeProxy.log("I", "已降级：模式=不断网（tun 无默认路由，仍走系统代理）")
             } else {
                 FreeProxy.log("I", "模式：整机接管（tun2socks → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT}）")
+                // v127：hev 存活看门狗 —— 半路死掉也自动降级，绝不留「有路由无人读」的死 tun
+                //（1.4.1 的微信断网就是 hev 半路退出后路由还在，非代理 App 流量进死 tun 被丢）
+                hevWatch = thread(name = "hev-watch") {
+                    while (FreeProxy.running) {
+                        try { Thread.sleep(2000) } catch (_: InterruptedException) { return@thread }
+                        if (!HevTunnel.isRunning()) {
+                            FreeProxy.log("E", "hev 半路退出 —— 整机接管自动降级为「不断网」模式（微信等 App 恢复直连）")
+                            rebuildWithoutRoutes()
+                            return@thread
+                        }
+                    }
+                }
             }
         } else {
             FreeProxy.log("I", "模式：不断网（只下发系统代理，其余流量照常走物理网络）")
@@ -140,6 +153,20 @@ class TunnelVpnService : VpnService() {
 
         // 自检（1=DNS 2=直连 3=本地代理 4=逐个网关握手）
         FreeProxy.selfTest(deep = false)
+    }
+
+    /** v127：hev 半路退出时的自动降级 —— 拆掉有路由的 tun，重建无路由 tun（不断网）。 */
+    private fun rebuildWithoutRoutes() {
+        try { tun?.close() } catch (_: Exception) {}
+        tun = null
+        val pfd = buildTunnel(withRoutes = false)
+        if (pfd == null) {
+            FreeProxy.log("E", "降级重建 tun 失败 —— 停止隧道")
+            stopAll()
+            return
+        }
+        tun = pfd
+        FreeProxy.log("I", "已降级：无路由 tun（系统代理照常，微信等 App 恢复直连）")
     }
 
     /** v112：建 tun。withRoutes=true 才接管全部流量；降级时用 false 保证手机不断网。 */
@@ -234,6 +261,7 @@ class TunnelVpnService : VpnService() {
     private fun stopAll() {
         dnsRunning = false
         try { dnsSock?.close() } catch (_: Exception) {}
+        hevWatch?.interrupt(); hevWatch = null
         HevTunnel.stop()
         try { tun?.close() } catch (_: Exception) {}
         tun = null
