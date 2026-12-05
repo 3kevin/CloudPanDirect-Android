@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var ruleTitle: TextView
     private lateinit var ruleBody: TextView
     private lateinit var diagStatus: TextView
+    private lateinit var statText: TextView
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
@@ -235,6 +236,14 @@ class MainActivity : Activity() {
         trafficText = TextView(this); trafficText.textSize = 13f
         trafficCard.addView(trafficText)
         addCard(trafficCard)
+
+        // 免流域名统计卡（v121）：哪些域名网关真的收，一目了然
+        val statCard = newCard()
+        statCard.addView(sectionLabel("免流域名统计（按域名 · 本次连接）"))
+        statText = TextView(this); statText.textSize = 11f
+        statText.setTextColor(Color.parseColor("#C7C7CC"))
+        statCard.addView(statText)
+        addCard(statCard)
 
         // 日志卡
         val logCard = newCard()
@@ -476,6 +485,18 @@ class MainActivity : Activity() {
         } + "\n（延迟低的会排在选路前面）"
         val allow = FreeProxy.allowlist()
         allowText.text = if (allow.isEmpty()) "（空：网关 403 会自动收录）" else allow.joinToString("\n")
+        runOnUiThread {
+            // v121：免流域名统计 —— 免流次数多的就是网关白名单真实收的
+            statText.text = FreeProxy.hostStats.entries
+                .sortedByDescending { it.value.gwBytes.get() + it.value.dirBytes.get() }
+                .take(14)
+                .joinToString("\n") { (h, st) ->
+                    val gw = "${st.gwCount.get()}次/${fmtB(st.gwBytes.get())}"
+                    val dir = "${st.dirCount.get()}次/${fmtB(st.dirBytes.get())}"
+                    "$h\n　免流 $gw · 直连 $dir"
+                }
+                .ifEmpty { "（暂无连接。提示：免流次数>0 的域名 = 网关白名单真的收了）" }
+        }
         runOnUiThread {
             val kind = activeKind ?: FreeProxy.config.kind
             val schemeName = when (kind) {

@@ -81,7 +81,7 @@ object FreeProxy {
 
     fun clearLog() = synchronized(logBuf) { logBuf.clear() }
 
-    fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0) }
+    fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0); hostStats.clear() }
 
     /** v105：四步自检，把「到底断在哪」直接写进日志。
      *  1=DNS 2=直连出网 3=本地代理端口 4=网关 CONNECT 握手（deep=true 时逐个网关试） */
@@ -191,6 +191,22 @@ object FreeProxy {
             log("I", "延迟测试完成")
         }
     }
+
+    /** v121：按域名统计免流/直连的连接数与字节 —— 让「哪些域名网关真的收」一目了然。 */
+    class HostStat {
+        val gwCount = java.util.concurrent.atomic.AtomicInteger()
+        val gwBytes = java.util.concurrent.atomic.AtomicLong()
+        val dirCount = java.util.concurrent.atomic.AtomicInteger()
+        val dirBytes = java.util.concurrent.atomic.AtomicLong()
+    }
+    val hostStats = java.util.concurrent.ConcurrentHashMap<String, HostStat>()
+
+    private fun stat(host: String): HostStat = hostStats.getOrPut(host.lowercase()) { HostStat() }
+    fun statGwStart(host: String) { stat(host).gwCount.incrementAndGet() }
+    fun statGwBytes(host: String, n: Int) { stat(host).gwBytes.addAndGet(n.toLong()) }
+    fun statDirStart(host: String) { stat(host).dirCount.incrementAndGet() }
+    fun statDirBytes(host: String, n: Int) { stat(host).dirBytes.addAndGet(n.toLong()) }
+    fun resetHostStats() { hostStats.clear() }
 
     fun start(lan: Boolean) {
         if (running) return
@@ -491,7 +507,11 @@ object FreeProxy {
             gw.getOutputStream().flush()
             gw.soTimeout = 0
             log("I", "SESSION http://$host$uri → HTTP网关 ${config.httpGateway}")
-            pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
+            statGwStart(host)
+            pipe(client, gw) { n ->
+                gatewayBytes.addAndGet(n.toLong())
+                statGwBytes(host, n)
+            }
         } catch (e: Exception) {
             try { gw.close() } catch (_: Exception) {}
             fallbackDirect(client, host, 80, uri, ver, headers, rest)
@@ -559,7 +579,11 @@ object FreeProxy {
                 // v113：嗅探到的 TLS 首包（ClientHello）要补发给网关，否则 TLS 握手残缺
                 if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
                 log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
-                pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
+                statGwStart(host)
+                pipe(client, gw) { n ->
+                    gatewayBytes.addAndGet(n.toLong())
+                    statGwBytes(host, n)
+                }
                 return
             } catch (e: Exception) {
                 try { gw.close() } catch (_: Exception) {}
@@ -592,7 +616,11 @@ object FreeProxy {
                 if (rest.isNotEmpty()) up.getOutputStream().write(rest)
             }
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
+            statDirStart(host)
+            pipe(client, up) { n ->
+                directBytes.addAndGet(n.toLong())
+                statDirBytes(host, n)
+            }
         } catch (_: Exception) { }
     }
 
@@ -609,7 +637,11 @@ object FreeProxy {
             }
             if (rest.isNotEmpty()) up.getOutputStream().write(rest)
             up.soTimeout = 0
-            pipe(client, up) { n -> directBytes.addAndGet(n.toLong()) }
+            statDirStart(host)
+            pipe(client, up) { n ->
+                directBytes.addAndGet(n.toLong())
+                statDirBytes(host, n)
+            }
         } catch (_: Exception) { }
     }
 
