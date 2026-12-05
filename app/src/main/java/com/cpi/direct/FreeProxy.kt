@@ -530,13 +530,13 @@ object FreeProxy {
                 val status = readHeadFrom(gw) ?: ""
                 if (!status.contains(" 200")) {
                     log("E", "网关 ${endpoint.name} 拒绝（${status.split("\r\n").firstOrNull() ?: "无响应"}）$host:$port")
-                    skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
+                    // v120.2 关键修复：403 是「目标不在白名单」，网关本身是好的 —— 绝不能拉黑网关！
+                    // 旧代码在这里 skip[网关]=60秒，一个 403 就把 6 个网关全拉黑，
+                    // 期间命中规则的域名也只能直连 → 免流永远 0%。
+                    // 403 的正确处理：目标进直连名单 + 目标级 SkipCache，网关继续可用。
                     try { gw.close() } catch (_: Exception) {}
-                    // v110：网关 403 = 该域名不在免流白名单，自动记入直连名单（对齐 iOS GATEWAY403）
                     if (status.contains("403")) allowlistAutoAdd(host)
-                    // v116：目标级 SkipCache —— 被拒过的目标 5 分钟内不再白等（对齐 iOS）
                     targetSkip["$host:$port"] = System.currentTimeMillis() + SKIP_MS
-                    // v120：未命中借道的 403 换网关也一样，立即回退，别串行拖 30 秒
                     if (borrowed && status.contains("403")) {
                         log("I", "借道被拒（403），立即回退直连 $host:$port")
                         fallbackDirect(client, host, port, fallbackUri, "HTTP/1.1", headers, rest)
