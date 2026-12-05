@@ -96,9 +96,11 @@ data class FreeConfig(
                 matchHosts.clear(); matchHosts.addAll(BAIDU_MATCH)
             }
             val auth = Regex("X-T5-Auth: ([0-9]+)").find(first)?.groupValues?.get(1) ?: "683556433"
+            // v114：规则条目统一清洗（小写、去尾点、剔不可见字符）—— 脏规则会让 endsWith 永远失败
+            val cleanHosts = matchHosts.map { it.trim().trimEnd('.').lowercase().filter { c -> c.code in 0x21..0x7e } }
             return FreeConfig(
                 name = root.optString("name", if (kind == "fraud") "联通反诈直连" else if (kind == "baidu") "联通百度直连" else "联通云盘直连"),
-                kind = kind, pathHost = suffix, matchHosts = matchHosts,
+                kind = kind, pathHost = suffix, matchHosts = cleanHosts,
                 httpGateway = "153.3.236.22", httpPort = 443, auth = auth,
                 gateways = if (kind == "baidu") BAIDU_GATEWAYS else GATEWAYS,
                 dns = dns.optString("server", "119.29.29.29").ifEmpty { "119.29.29.29" },
