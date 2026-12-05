@@ -22,7 +22,8 @@ import kotlin.concurrent.thread
  */
 object FreeProxy {
     const val SOCKS5_PORT = 7079
-    const val HTTP_PORT = 7078
+    /** v115：HTTP 代理端口可降级（7078 被占时依次试 7080/7081），实际值在 start 后确定。 */
+    var HTTP_PORT = 7078
 
     private val DIRECT = listOf("apple.com", "icloud.com", "mzstatic.com")
     private const val SKIP_MS = 60_000L
@@ -181,7 +182,7 @@ object FreeProxy {
         lanShare = lan
         running = true
         thread(name = "socks5") { serve(SOCKS5_PORT, true) }
-        thread(name = "http-loopback") { serve(HTTP_PORT, true) }
+        thread(name = "http-loopback") { serveWithFallback() }
         if (lan) thread(name = "http-lan") { serve(HTTP_PORT, false) }
         log("I", "免流代理已启动：隧道=${config.name} · 热点共享=${if (lan) "开" else "关"}")
     }
@@ -225,16 +226,40 @@ object FreeProxy {
     }
 
     private fun serve(port: Int, loopbackOnly: Boolean) {
+        serveBindLoop(port, loopbackOnly)
+    }
+
+    /** v115：7078 被占时依次退到 7080/7081（7079 留给 SOCKS5）。
+     *  旧版绑定失败是静默吞掉的——系统代理指向死端口，走代理的 App 全部 Connection refused。 */
+    private fun serveWithFallback() {
+        for (p in intArrayOf(HTTP_PORT, 7080, 7081)) {
+            if (p == SOCKS5_PORT) continue
+            if (serveBindLoop(p, true)) {
+                if (p != HTTP_PORT) {
+                    HTTP_PORT = p
+                    log("I", "端口 7078 被占用，HTTP 代理改用 $p（系统代理同步更新）")
+                }
+                return
+            }
+        }
+        log("E", "7078/7080/7081 全部监听失败，HTTP 代理没起来 —— 走系统代理的 App 会断网")
+    }
+
+    private fun serveBindLoop(port: Int, loopbackOnly: Boolean): Boolean {
         try {
             val ss = ServerSocket()
             ss.reuseAddress = true
             ss.bind(InetSocketAddress(InetAddress.getByName(if (loopbackOnly) "127.0.0.1" else "0.0.0.0"), port))
             synchronized(servers) { servers.add(ss) }
             while (running) {
-                val client = try { ss.accept() } catch (_: Exception) { return }
+                val client = try { ss.accept() } catch (_: Exception) { return true }
                 thread { handle(client, loopbackOnly) }
             }
-        } catch (_: Exception) { }
+            return true
+        } catch (e: Exception) {
+            log("E", "端口 $port 监听失败：${e.message}")
+            return false
+        }
     }
 
     private fun handle(client: Socket, lanHttp: Boolean) {
