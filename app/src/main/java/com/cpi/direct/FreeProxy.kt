@@ -534,17 +534,20 @@ object FreeProxy {
                 continue
             }
             try {
+                // v124：握手字节对齐 iOS GatewayHandshake.connectRequest ——
+                //   云盘/反诈：`CONNECT h:p@白名单域名` 裸请求行（DPI 读 @后缀 判免流）
+                //   百度：`CONNECT h:p` + Host:153.3.236.22:443 + X-T5-Auth 身份头
+                // 关键：**不转发任何客户端头**（UA/Accept 等）——旧版把整个浏览器头塞进 CONNECT，
+                // DPI 模式匹配失败 → 403 → 全部直连；iOS 是裸请求行，任意域名网关都收。
                 val req = StringBuilder()
                 req.append("CONNECT ").append(host).append(":").append(port)
-                    .append("@").append(config.pathHost).append(" HTTP/1.1\r\n")
-                // v123：对齐正版云盘 App —— CONNECT 也带 X-T5-Auth 认证头（HTTP 模板里有，之前漏了）
-                req.append("X-T5-Auth: ").append(config.auth).append("\r\n")
-                for (l in headers) {
-                    val lower = l.lowercase()
-                    if (lower.startsWith("host:") || lower.startsWith("x-online-host") ||
-                        lower.startsWith("x-t5-auth") || lower.startsWith("proxy-") ||
-                        lower.startsWith("connection:") || lower.startsWith("keep-alive:")) continue
-                    req.append(l).append("\r\n")
+                val idh = config.identityHeaders
+                if (idh.isNullOrEmpty() && config.pathHost.isNotEmpty()) {
+                    req.append("@").append(config.pathHost)
+                }
+                req.append(" HTTP/1.1\r\n")
+                idh?.forEach { h ->
+                    if (h.isNotEmpty()) req.append(if (h.endsWith("\r\n")) h else "$h\r\n")
                 }
                 req.append("\r\n")
                 gw.getOutputStream().write(req.toString().toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
