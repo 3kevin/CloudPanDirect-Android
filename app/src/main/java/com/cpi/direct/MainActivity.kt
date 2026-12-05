@@ -72,7 +72,7 @@ class MainActivity : Activity() {
         row.setPadding(dp(12), dp(10), dp(12), dp(10))
         val bg = android.graphics.drawable.GradientDrawable()
         bg.setColor(Color.parseColor("#171B22"))
-        bg.cornerRadius = dp(14f)
+        bg.cornerRadius = dp(14)
         bg.setStroke(dp(1), Color.parseColor("#2A2F3A"))
         row.background = bg
 
@@ -81,7 +81,7 @@ class MainActivity : Activity() {
         iv.setTextColor(Color.WHITE)
         val ibg = android.graphics.drawable.GradientDrawable()
         ibg.setColor(Color.parseColor("#233036"))
-        ibg.cornerRadius = dp(10f)
+        ibg.cornerRadius = dp(10)
         iv.background = ibg
         iv.layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).also { it.rightMargin = dp(10) }
         row.addView(iv)
