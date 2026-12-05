@@ -537,11 +537,13 @@ object FreeProxy {
                 val req = StringBuilder()
                 req.append("CONNECT ").append(host).append(":").append(port)
                     .append("@").append(config.pathHost).append(" HTTP/1.1\r\n")
+                // v123：对齐正版云盘 App —— CONNECT 也带 X-T5-Auth 认证头（HTTP 模板里有，之前漏了）
+                req.append("X-T5-Auth: ").append(config.auth).append("\r\n")
                 for (l in headers) {
                     val lower = l.lowercase()
                     if (lower.startsWith("host:") || lower.startsWith("x-online-host") ||
-                        lower.startsWith("proxy-") || lower.startsWith("connection:") ||
-                        lower.startsWith("keep-alive:")) continue
+                        lower.startsWith("x-t5-auth") || lower.startsWith("proxy-") ||
+                        lower.startsWith("connection:") || lower.startsWith("keep-alive:")) continue
                     req.append(l).append("\r\n")
                 }
                 req.append("\r\n")

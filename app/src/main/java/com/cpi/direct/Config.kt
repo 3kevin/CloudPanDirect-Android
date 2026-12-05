@@ -21,12 +21,12 @@ data class FreeConfig(
 ) {
     companion object {
         val GATEWAYS = listOf(
-            GatewayEndpoint("云盘官方", "220.181.7.1"),
-            GatewayEndpoint("保定联通A", "110.242.70.68"),
-            GatewayEndpoint("保定联通B", "110.242.70.69"),
-            GatewayEndpoint("南京联通A", "153.3.237.117"),
-            GatewayEndpoint("苏州联通A", "157.0.146.158"),
-            GatewayEndpoint("北京联通D", "39.156.69.198")
+            /** v123：网关池改为「联通云盘自家网段」—— 153.3.x 与免流模板服务器 153.3.236.22 同段，
+             *  157.0.x 为江苏联通。原来的 220.181.7.1/110.242.x 是百度机房、39.156.x 是移动机房，
+             *  流量走到那里运营商照常计费（免流权益只覆盖云盘自家服务器网段）。 */
+            GatewayEndpoint("云盘服务器A", "153.3.236.22"),
+            GatewayEndpoint("云盘服务器B", "153.3.237.117"),
+            GatewayEndpoint("云盘服务器C", "157.0.146.158")
         )
 
         /** v110：百度隧道独立网关池（与 iOS ProxyConfig.baiduGateways 对齐）。 */
