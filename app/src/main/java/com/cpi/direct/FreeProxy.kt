@@ -208,14 +208,19 @@ object FreeProxy {
     fun statDirBytes(host: String, n: Int) { stat(host).dirBytes.addAndGet(n.toLong()) }
     fun resetHostStats() { hostStats.clear() }
 
+    /** v128：监听协议显式化 —— 旧版用 loopbackOnly 参数既控制绑定地址又控制协议解析，
+     *  导致局域网监听（false）错走 SOCKS5 解析，HTTP 代理请求全成乱码；热点共享从来没真正工作过。 */
+    private enum class Proto { HTTP, SOCKS5 }
+
     fun start(lan: Boolean) {
         if (running) return
         lanShare = lan
         running = true
-        thread(name = "socks5") { serve(SOCKS5_PORT, true) }
-        thread(name = "http-loopback") { serveWithFallback() }
-        if (lan) thread(name = "http-lan") { serve(HTTP_PORT, false) }
-        log("I", "免流代理已启动：隧道=${config.name} · 热点共享=${if (lan) "开" else "关"}")
+        // v128：SOCKS5 固定回环；HTTP 代理 lanShare 开 → 绑 0.0.0.0（覆盖回环+局域网），
+        // 关 → 仅 127.0.0.1。单监听，不再出现双绑 EADDRINUSE 静默失败。
+        thread(name = "socks5") { serve(SOCKS5_PORT, "127.0.0.1", Proto.SOCKS5) }
+        thread(name = "http") { serveWithFallback() }
+        log("I", "免流代理已启动：隧道=${config.name} · 热点共享=${if (lan) "开（0.0.0.0:$HTTP_PORT）" else "关"}")
     }
 
     fun stop() {
@@ -256,16 +261,19 @@ object FreeProxy {
         throw last ?: java.net.ConnectException("无法连接 $host:$port")
     }
 
-    private fun serve(port: Int, loopbackOnly: Boolean) {
-        serveBindLoop(port, loopbackOnly)
+    /** v128：监听协议显式化。旧版两个致命问题：
+     *  ① loopback(127.0.0.1:7078) 与局域网(0.0.0.0:7078) 双绑同一端口 —— 第二个 EADDRINUSE 被静默吞掉；
+     *  ② 局域网监听的 loopbackOnly=false 被当成 lanHttp=false → 错走 SOCKS5 解析。
+     *  结果：热点共享从来没真正工作过。现在单监听 + 显式协议。 */
+    private fun serve(port: Int, bindHost: String, proto: Proto) {
+        serveBindLoop(port, bindHost, proto)
     }
 
-    /** v115：7078 被占时依次退到 7080/7081（7079 留给 SOCKS5）。
-     *  旧版绑定失败是静默吞掉的——系统代理指向死端口，走代理的 App 全部 Connection refused。 */
     private fun serveWithFallback() {
+        val bind = if (lanShare) "0.0.0.0" else "127.0.0.1"
         for (p in intArrayOf(HTTP_PORT, 7080, 7081)) {
             if (p == SOCKS5_PORT) continue
-            if (serveBindLoop(p, true)) {
+            if (serveBindLoop(p, bind, Proto.HTTP)) {
                 if (p != HTTP_PORT) {
                     HTTP_PORT = p
                     log("I", "端口 7078 被占用，HTTP 代理改用 $p（系统代理同步更新）")
@@ -276,15 +284,15 @@ object FreeProxy {
         log("E", "7078/7080/7081 全部监听失败，HTTP 代理没起来 —— 走系统代理的 App 会断网")
     }
 
-    private fun serveBindLoop(port: Int, loopbackOnly: Boolean): Boolean {
+    private fun serveBindLoop(port: Int, bindHost: String, proto: Proto): Boolean {
         try {
             val ss = ServerSocket()
             ss.reuseAddress = true
-            ss.bind(InetSocketAddress(InetAddress.getByName(if (loopbackOnly) "127.0.0.1" else "0.0.0.0"), port))
+            ss.bind(InetSocketAddress(InetAddress.getByName(bindHost), port))
             synchronized(servers) { servers.add(ss) }
             while (running) {
                 val client = try { ss.accept() } catch (_: Exception) { return true }
-                thread { handle(client, loopbackOnly) }
+                thread { handle(client, proto) }
             }
             return true
         } catch (e: Exception) {
@@ -293,9 +301,12 @@ object FreeProxy {
         }
     }
 
-    private fun handle(client: Socket, lanHttp: Boolean) {
+    private fun handle(client: Socket, proto: Proto) {
         try {
-            if (lanHttp) handleHttpProxy(client) else handleSocks5(client)
+            when (proto) {
+                Proto.HTTP -> handleHttpProxy(client)
+                Proto.SOCKS5 -> handleSocks5(client)
+            }
         } catch (e: Exception) {
             log("E", "会话异常：${e.message}")
         } finally {
