@@ -83,6 +83,26 @@ object FreeProxy {
 
     fun resetTraffic() { gatewayBytes.set(0); directBytes.set(0); hostStats.clear() }
 
+    /** v129：探测本机所有 IPv4 地址（含热点网卡）—— 热点客户端的代理地址按这个填，
+     *  不再写死 172.20.10.1（安卓各 ROM 热点网段不同：192.168.112.x / 172.20.10.x 都有）。 */
+    fun lanAddresses(): List<String> {
+        val out = mutableListOf<String>()
+        try {
+            val en = java.net.NetworkInterface.getNetworkInterfaces()
+            while (en.hasMoreElements()) {
+                val ni = en.nextElement()
+                val addrs = ni.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (a is java.net.Inet4Address && !a.isLoopbackAddress) {
+                        out.add("${ni.name} ${a.hostAddress}")
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
     /** v105：四步自检，把「到底断在哪」直接写进日志。
      *  1=DNS 2=直连出网 3=本地代理端口 4=网关 CONNECT 握手（deep=true 时逐个网关试） */
     fun selfTest(deep: Boolean = false) {

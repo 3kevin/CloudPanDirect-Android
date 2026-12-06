@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var ruleBody: TextView
     private lateinit var diagStatus: TextView
     private lateinit var statText: TextView
+    private lateinit var lanAddrText: TextView
 
     private var activeKind: String? = null
     private var pendingKind: String? = null
@@ -256,8 +257,13 @@ class MainActivity : Activity() {
         cfgCard.addView(sectionLabel("配置"))
         cfgCard.addView(makeSwitch(
             "热点共享（局域网设备连代理）",
-            "开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流（个人热点的本机IP通常是 172.20.10.1）。重新连接隧道后生效。",
+            "开启后，热点/同一局域网的设备把 HTTP 代理设为「本机IP:7078」即可共享免流 —— 本机 IP 不再写死 172.20.10.1，实际地址在下方「局域网地址」实时显示（各 ROM 热点网段不同）。重新连接隧道后生效。",
             "lanShare", false) { applyAndRestart() })
+        // v129：热点网段自动探测 —— 客户端代理地址不再写死
+        lanAddrText = TextView(this); lanAddrText.textSize = 12f
+        lanAddrText.setTextColor(Color.parseColor("#34C759"))
+        lanAddrText.setPadding(0, dp(4), 0, 0)
+        cfgCard.addView(lanAddrText)
         cfgCard.addView(makeSwitch(
             "整机接管（关=不断网模式，推荐先关）",
             "开：所有 IPv4 流量进隧道，只处理 DNS，其余丢弃 —— 免流靠系统代理，非 HTTP 的 App（微信、游戏、语音）会断网。\n" +
@@ -550,6 +556,10 @@ class MainActivity : Activity() {
                 .ifEmpty { "（暂无连接。提示：免流次数>0 的域名 = 网关白名单真的收了）" }
         }
         runOnUiThread {
+            // v129：热点客户端代理地址实时探测（各 ROM 热点网段不同，不能写死）
+            val addrs = FreeProxy.lanAddresses()
+            lanAddrText.text = if (addrs.isEmpty()) "本机地址：探测中…"
+            else "局域网地址（客户端代理填其中一个的 :7078）：\n" + addrs.joinToString("\n")
             val kind = activeKind ?: FreeProxy.config.kind
             val schemeName = when (kind) {
                 "fraud" -> "反诈直连"; "baidu" -> "百度直连"; else -> "云盘直连"
