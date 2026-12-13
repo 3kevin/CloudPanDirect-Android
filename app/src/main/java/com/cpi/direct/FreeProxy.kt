@@ -142,11 +142,12 @@ object FreeProxy {
                 // 旧版带了 Host 头，而网关见非空 Host 必 403（iOS GatewayHandshake 注释明写），
                 // 于是自检永远显示 0/6 网关可用，实际正式路径 39 次成功，自检一直在骗人。
                 val suffix = config.suffixes.firstOrNull() ?: config.pathHost
-                val req = if (config.identityHeaders.isNullOrEmpty()) {
+                val idh0 = config.identityHeaders
+                val req = if (idh0.isNullOrEmpty()) {
                     "CONNECT $host:443@$suffix HTTP/1.1\r\n\r\n"
                 } else {
                     "CONNECT $host:443 HTTP/1.1\r\n" +
-                        config.identityHeaders.joinToString("") { if (it.endsWith("\r\n")) it else "$it\r\n" } + "\r\n"
+                        idh0.joinToString("") { if (it.endsWith("\r\n")) it else "$it\r\n" } + "\r\n"
                 }
                         gw.getOutputStream().write(req.toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
                         val line = java.io.BufferedReader(java.io.InputStreamReader(gw.getInputStream())).readLine()
