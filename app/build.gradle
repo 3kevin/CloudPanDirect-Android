@@ -8,8 +8,8 @@ android {
         applicationId "com.cpi.direct"
         minSdk 29
         targetSdk 34
-        versionCode 32
-        versionName "1.5.4"
+        versionCode 33
+        versionName "1.5.5"
     }
     buildTypes {
         release { minifyEnabled false }

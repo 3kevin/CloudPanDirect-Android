@@ -73,11 +73,19 @@ class TunnelVpnService : VpnService() {
         FreeProxy.appContext = applicationContext
         FreeProxy.activeKind = kind
         FreeProxy.scopeMatchedOnly = !takeOverAll
+        // v132：联通云盘段网关优先 —— 运营商 DPI 很可能按「网关 IP 是否在云盘免流 IP 段」
+        // 判定计费（153.3.x / 157.0.x = 联通自家段；220.181.x / 110.242.x = 百度机房；
+        // 39.156.x = 移动机房）。原厂顺序把百度机房排最前，实测流量在跳，改为自家段优先。
+        val uniComCloudIps = setOf("153.3.236.22", "153.3.237.117", "157.0.146.158")
         // v110：把测过延迟的可用网关排到最前
         if (!gatewayLatency.isEmpty()) {
             val sorted = FreeProxy.config.gateways
-                .sortedBy { ep -> gatewayLatency[ep.host]?.takeIf { it > 0 } ?: Int.MAX_VALUE }
+                .sortedWith(compareBy(
+                    { if (it.host in uniComCloudIps) 0 else 1 },
+                    { gatewayLatency[it.host]?.takeIf { v -> v > 0 } ?: Int.MAX_VALUE }
+                ))
             FreeProxy.config = FreeProxy.config.copy(gateways = sorted)
+            FreeProxy.log("I", "网关优先级：联通云盘段优先 → ${sorted.joinToString(" → ") { it.name }}")
         }
         FreeProxy.resetTraffic()
         FreeProxy.clearLog()
