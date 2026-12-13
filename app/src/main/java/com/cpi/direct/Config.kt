@@ -22,7 +22,10 @@ data class FreeConfig(
      *  云盘/反诈：delHost=true、无身份头 → `CONNECT h:p@白名单域名`（裸请求行）。
      *  百度：pathHost 空、身份头 = Host:153.3.236.22:443 + X-T5-Auth（DPI 认这两行）。 */
     val delHost: Boolean = true,
-    val identityHeaders: List<String>? = null
+    val identityHeaders: List<String>? = null,
+    /** v130：免流身份后缀轮换表（对齐 iOS GatewayPolicy.suffixHosts）。
+     *  有些网关只认特定后缀，按尝试次数轮换能提高命中率；baidu 用 identityHeaders，此表为空。 */
+    val suffixes: List<String> = emptyList()
 ) {
     companion object {
         /** v124：网关池恢复 iOS cloudPanDirect 原版 6 个（220.181.7.1 等）——
@@ -71,7 +74,8 @@ data class FreeConfig(
             matchHosts = listOf("hydownload.pan.wo.cn", "h5.pan.wo.cn", "pan.wo.cn"),
             httpGateway = "153.3.236.22", httpPort = 443, auth = "683556433",
             gateways = GATEWAYS, dns = "119.29.29.29", rawJSON = "",
-            delHost = true, identityHeaders = null
+            delHost = true, identityHeaders = null,
+            suffixes = listOf("hydownload.pan.wo.cn", "h5.pan.wo.cn", "pan.wo.cn")
         )
 
         fun fraud(suffix: String = "dm.wo.com.cn") = FreeConfig(
@@ -79,10 +83,9 @@ data class FreeConfig(
             matchHosts = listOf(suffix.substringBefore(':')),
             httpGateway = "153.3.236.22", httpPort = 443, auth = "683556433",
             gateways = GATEWAYS, dns = "119.29.29.29", rawJSON = "",
-            delHost = true, identityHeaders = null
+            delHost = true, identityHeaders = null,
+            suffixes = listOf(suffix)
         )
-
-        /** v124：百度直连（对齐 iOS baiduDirect：无 @后缀，身份走 Host/X-T5-Auth 固定头）。 */
         fun baidu() = FreeConfig(
             name = "联通百度直连", kind = "baidu", pathHost = "",
             matchHosts = BAIDU_MATCH,
@@ -139,7 +142,12 @@ data class FreeConfig(
                 dns = dns.optString("server", "119.29.29.29").ifEmpty { "119.29.29.29" },
                 rawJSON = jsonText,
                 delHost = true,
-                identityHeaders = if (kind == "baidu") baiduId else null
+                identityHeaders = if (kind == "baidu") baiduId else null,
+                suffixes = when (kind) {
+                    "pan" -> listOf("hydownload.pan.wo.cn", "h5.pan.wo.cn", "pan.wo.cn")
+                    "fraud" -> listOf(suffix)
+                    else -> emptyList()
+                }
             )
         }
     }

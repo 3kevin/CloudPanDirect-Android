@@ -551,14 +551,19 @@ object FreeProxy {
 
     /** HTTPS 免流（iOS core.https + 网关池）：CONNECT host:port@pathHost，删 Host/X-Online-Host。
      *  v116：plainHead/fallbackUri 支持「未命中明文 HTTP 借网关隧道」（对齐 iOS silentTunnel）。
-     *  v120：borrowed=true（未命中借道）时，首个 403 直接回退——403 是"目标不在白名单"，
-     *        换网关结果相同，串行试 6 个 × 每个数秒 = 每个新连接卡 30 秒（"没网"的元凶）。 */
+     *  v130：网关轮换 + 后缀轮换（对齐 iOS）——
+     *    · 网页端口最多试 3 个网关（非网页端口只试 1 个），403 不立即放弃，换下一个网关再试；
+     *    · 每次尝试轮换免流身份后缀（hydownload / h5 / pan.wo.cn），不同网关 ACL 不同，轮换提命中。 */
     private fun gatewayConnect(client: Socket, host: String, port: Int,
                                headers: List<String>, rest: ByteArray,
                                plainHead: ByteArray? = null, fallbackUri: String? = null,
                                borrowed: Boolean = false) {
+        val maxAttempts = if (gatewayPortAllowed(port)) minOf(config.gateways.size, 3) else 1
+        var attempt = 0
         for (endpoint in config.gateways) {
+            if (attempt >= maxAttempts) break
             if (gwSkipped(endpoint.host)) continue
+            attempt++
             val gw = try { newSocket(endpoint.host, 443) } catch (_: Exception) {
                 skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
                 log("E", "网关 ${endpoint.name} 连接失败，跳过")
@@ -572,32 +577,30 @@ object FreeProxy {
                 // DPI 模式匹配失败 → 403 → 全部直连；iOS 是裸请求行，任意域名网关都收。
                 val req = StringBuilder()
                 req.append("CONNECT ").append(host).append(":").append(port)
+                // v130：身份后缀按尝试次数轮换（各网关 ACL 不同）
+                val suffix = config.suffixes.takeIf { it.isNotEmpty() }
+                    ?.let { it[(attempt - 1) % it.size] } ?: config.pathHost
                 val idh = config.identityHeaders
-                if (idh.isNullOrEmpty() && config.pathHost.isNotEmpty()) {
-                    req.append("@").append(config.pathHost)
+                if (idh.isNullOrEmpty() && suffix.isNotEmpty()) {
+                    req.append("@").append(suffix)
                 }
                 req.append(" HTTP/1.1\r\n")
                 idh?.forEach { h ->
                     if (h.isNotEmpty()) req.append(if (h.endsWith("\r\n")) h else "$h\r\n")
                 }
                 req.append("\r\n")
+                gw.soTimeout = 5000   // v130：单次网关尝试最多等 5 秒，轮换 3 个也不至于卡死
                 gw.getOutputStream().write(req.toString().toByteArray(Charsets.ISO_8859_1)); gw.getOutputStream().flush()
                 // 完整读取网关 200 应答头（到 \r\n\r\n），分片到达也不会污染 TLS 流
                 val status = readHeadFrom(gw) ?: ""
                 if (!status.contains(" 200")) {
-                    log("E", "网关 ${endpoint.name} 拒绝（${status.split("\r\n").firstOrNull() ?: "无响应"}）$host:$port")
-                    // v120.2 关键修复：403 是「目标不在白名单」，网关本身是好的 —— 绝不能拉黑网关！
-                    // 旧代码在这里 skip[网关]=60秒，一个 403 就把 6 个网关全拉黑，
-                    // 期间命中规则的域名也只能直连 → 免流永远 0%。
-                    // 403 的正确处理：目标进直连名单 + 目标级 SkipCache，网关继续可用。
+                    val line = status.split("\r\n").firstOrNull() ?: "无响应"
+                    log("E", "网关 ${endpoint.name} 拒绝（$line）$host:$port（第 $attempt/$maxAttempts 个，后缀 @$suffix）")
+                    // v120.2：403 是「目标不在白名单」，网关本身是好的 —— 绝不拉黑网关。
+                    // v130：403 也不立即放弃，换下一个网关换后缀再试（iOS 同款轮换）。
                     try { gw.close() } catch (_: Exception) {}
                     if (status.contains("403")) allowlistAutoAdd(host)
-                    targetSkip["$host:$port"] = System.currentTimeMillis() + SKIP_MS
-                    if (borrowed && status.contains("403")) {
-                        log("I", "借道被拒（403），立即回退直连 $host:$port")
-                        fallbackDirect(client, host, port, fallbackUri, "HTTP/1.1", headers, rest)
-                        return
-                    }
+                    targetSkip["$host:$port"] = System.currentTimeMillis() + 120_000L
                     continue
                 }
                 if (plainHead != null) {
@@ -605,7 +608,7 @@ object FreeProxy {
                     gw.getOutputStream().write(plainHead)
                     if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
                     gw.soTimeout = 0
-                    log("I", "SESSION $host:$port → 网关 ${endpoint.name}（明文借道）")
+                    log("I", "SESSION $host:$port → 网关 ${endpoint.name}（明文借道，后缀 @$suffix）")
                     pipe(client, gw) { n -> gatewayBytes.addAndGet(n.toLong()) }
                     return
                 }
@@ -614,7 +617,7 @@ object FreeProxy {
                 gw.soTimeout = 0
                 // v113：嗅探到的 TLS 首包（ClientHello）要补发给网关，否则 TLS 握手残缺
                 if (rest.isNotEmpty()) gw.getOutputStream().write(rest)
-                log("I", "SESSION $host:$port → 网关 ${endpoint.name}")
+                log("I", "SESSION $host:$port → 网关 ${endpoint.name}（第 $attempt 个，后缀 @$suffix）")
                 statGwStart(host)
                 var gotData = false
                 pipe(client, gw) { n ->
@@ -634,7 +637,7 @@ object FreeProxy {
                 skip[endpoint.host] = System.currentTimeMillis() + SKIP_MS
             }
         }
-        log("E", "所有网关不可用，回退直连 $host:$port")
+        log("E", "网关轮换完（$maxAttempts 个）仍不通，回退直连 $host:$port")
         fallbackDirect(client, host, port, fallbackUri, "HTTP/1.1", headers, rest)
     }
 
