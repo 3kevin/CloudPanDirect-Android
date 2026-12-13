@@ -28,9 +28,19 @@ object HevTunnel {
     fun start(ctx: Context, tunFd: Int, mtu: Int = 1500): Boolean {
         if (running) return true
         return try {
+            // v133：先清残留 —— 上一个会话的 hev 线程可能还占着 is_running=1，
+            // 新会话 TProxyStartService 会直接返回 false（日志里的 ok=false）且不写任何日志。
+            runCatching { hev.htproxy.TProxyService.TProxyStopService() }
+            var wait = 0
+            while (wait < 10 && runCatching { hev.htproxy.TProxyService.TProxyIsRunning() }.getOrDefault(false)) {
+                Thread.sleep(120); wait++
+            }
             val cfg = File(ctx.filesDir, "hev.yaml")
             val logF = File(ctx.filesDir, "hev.log")
-            if (logF.exists()) logF.delete()
+            // v133：不删日志文件（旧线程会继续写已删除 inode，导致永远看不到 hev: 行），改追加分隔
+            runCatching {
+                logF.appendText("\n---- ${java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date())} 新会话 ----\n")
+            }
             cfg.writeText(
                 """
                 tunnel:
