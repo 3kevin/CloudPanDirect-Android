@@ -141,6 +141,7 @@ class TunnelVpnService : VpnService() {
                         try { Thread.sleep(2000) } catch (_: InterruptedException) { return@thread }
                         if (!HevTunnel.isRunning()) {
                             FreeProxy.log("E", "hev 半路退出 —— 整机接管自动降级为「不断网」模式（微信等 App 恢复直连）")
+                            HevTunnel.dumpLog(applicationContext)   // v131：退出时把 hev 自己的日志打出来
                             rebuildWithoutRoutes()
                             return@thread
                         }

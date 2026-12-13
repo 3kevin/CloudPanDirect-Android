@@ -49,7 +49,8 @@ object HevTunnel {
                 try {
                     val ok = hev.htproxy.TProxyService.TProxyStartService(cfg.absolutePath, tunFd)
                     running = false
-                    FreeProxy.log(if (ok) "I" else "E", "hev 主循环退出（${if (ok) "正常" else "异常"}）")
+                    FreeProxy.log(if (ok) "I" else "E",
+                        "hev 服务接口返回（ok=$ok）—— 注意：这是 JNI 异步返回，不代表隧道退出")
                     // v122：hev 退出后把它自己的日志搬进 App 日志 —— 秒退原因一目了然
                     val lines = runCatching { logF.readLines().takeLast(30) }.getOrDefault(emptyList())
                     lines.forEach { FreeProxy.log("D", "hev: $it") }
@@ -74,6 +75,18 @@ object HevTunnel {
         } catch (t: Throwable) {
             FreeProxy.log("E", "hev 动态库不可用（${t.javaClass.simpleName}: ${t.message}），回退为「只处理 DNS」模式")
             false
+        }
+    }
+
+    /** v131：hev 自己的日志快照 —— 由看门狗在判定退出时调用，避免只在启动瞬间 dump 到空日志。 */
+    fun dumpLog(ctx: android.content.Context, tag: String = "hev") {
+        try {
+            val f = File(ctx.filesDir, "hev.log")
+            if (!f.exists()) { FreeProxy.log("E", "$tag: 无日志文件（hev 未写入）"); return }
+            val lines = f.readLines().takeLast(40)
+            lines.forEach { FreeProxy.log("D", "$tag: $it") }
+        } catch (t: Throwable) {
+            FreeProxy.log("E", "$tag 日志读取失败：${t.message}")
         }
     }
 
