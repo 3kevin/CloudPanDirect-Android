@@ -26,6 +26,8 @@ class TunnelVpnService : VpnService() {
     @Volatile private var dnsRunning = false
     private var dnsSock: DatagramSocket? = null
     private var hevWatch: Thread? = null
+    /** v134：会话代际号 —— 旧会话的看门狗线程不许动新会话的 tun（它会把新 tun 关掉，导致 hev 的 fd 失效退出）。 */
+    @Volatile private var sessionGen = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
@@ -143,16 +145,22 @@ class TunnelVpnService : VpnService() {
             } else {
                 FreeProxy.log("I", "模式：整机接管（tun2socks → SOCKS5 127.0.0.1:${FreeProxy.SOCKS5_PORT}）")
                 // v127：hev 存活看门狗 —— 半路死掉也自动降级，绝不留「有路由无人读」的死 tun
-                //（1.4.1 的微信断网就是 hev 半路退出后路由还在，非代理 App 流量进死 tun 被丢）
-                hevWatch = thread(name = "hev-watch") {
-                    while (FreeProxy.running) {
+                // v134：① 绑定会话代际号，旧会话线程立即退出；② 连续 3 次（6 秒）判死才降级，抗抖动
+                sessionGen++
+                val myGen = sessionGen
+                hevWatch = thread(name = "hev-watch-$myGen") {
+                    var miss = 0
+                    while (FreeProxy.running && myGen == sessionGen) {
                         try { Thread.sleep(2000) } catch (_: InterruptedException) { return@thread }
-                        if (!HevTunnel.isRunning()) {
-                            FreeProxy.log("E", "hev 半路退出 —— 整机接管自动降级为「不断网」模式（微信等 App 恢复直连）")
-                            HevTunnel.dumpLog(applicationContext)   // v131：退出时把 hev 自己的日志打出来
-                            rebuildWithoutRoutes()
-                            return@thread
-                        }
+                        if (myGen != sessionGen) return@thread          // 会话已换代，本线程作废
+                        if (HevTunnel.isRunning()) { miss = 0; continue }
+                        miss++
+                        FreeProxy.log("E", "hev 存活检查失败（第 $miss/3 次）")
+                        if (miss < 3) continue
+                        FreeProxy.log("E", "hev 半路退出 —— 整机接管自动降级为「不断网」模式（微信等 App 恢复直连）")
+                        HevTunnel.dumpLog(applicationContext)   // v131：退出时把 hev 自己的日志打出来
+                        if (myGen == sessionGen) rebuildWithoutRoutes()
+                        return@thread
                     }
                 }
             }
